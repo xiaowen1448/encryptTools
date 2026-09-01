@@ -170,6 +170,8 @@ namespace EncryptTools
                 using (var p = Process.Start(psi))
                 {
                     if (p == null) return false;
+                    using (ct.Register(() => { try { if (!p.HasExited) p.Kill(); } catch { } }))
+                    {
                     if (progress != null)
                     {
                         long inputLen = new FileInfo(inputPath).Length;
@@ -185,7 +187,7 @@ namespace EncryptTools
                                 }
                             }
                             catch { }
-                            try { await Task.Delay(80, ct).ConfigureAwait(false); } catch (OperationCanceledException) { }
+                            await Task.Delay(80, ct).ConfigureAwait(false);
                         }
                         progress.Report(1.0);
                     }
@@ -194,7 +196,12 @@ namespace EncryptTools
                     if (p.ExitCode != 0)
                         log?.Invoke("GCM 加密失败，退出码: " + p.ExitCode);
                     return p.ExitCode == 0;
+                    }
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -234,6 +241,8 @@ namespace EncryptTools
                 using (var p = Process.Start(psi))
                 {
                     if (p == null) return false;
+                    using (ct.Register(() => { try { if (!p.HasExited) p.Kill(); } catch { } }))
+                    {
                     if (progress != null)
                     {
                         long inputLen = new FileInfo(inputPath).Length;
@@ -248,7 +257,7 @@ namespace EncryptTools
                                 }
                             }
                             catch { }
-                            try { await Task.Delay(80, ct).ConfigureAwait(false); } catch (OperationCanceledException) { }
+                            await Task.Delay(80, ct).ConfigureAwait(false);
                         }
                         progress.Report(1.0);
                     }
@@ -257,7 +266,12 @@ namespace EncryptTools
                     if (p.ExitCode != 0)
                         log?.Invoke("GCM 解密失败，退出码: " + p.ExitCode);
                     return p.ExitCode == 0;
+                    }
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex)
             {

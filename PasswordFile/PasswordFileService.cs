@@ -9,7 +9,7 @@ namespace EncryptTools.PasswordFile
     /// <summary>
     /// 密码文件目录与列表、随机密码/文件名生成、复杂度校验。
     /// </summary>
-    internal static class PasswordFileService
+    public static class PasswordFileService
     {
         public static string GetPwdDirectory()
         {
@@ -30,6 +30,37 @@ namespace EncryptTools.PasswordFile
             return Directory.GetFiles(dir, "*.pwd", SearchOption.TopDirectoryOnly)
                 .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
+        }
+
+        public static string GetPath(string fileName)
+        {
+            if (string.IsNullOrWhiteSpace(fileName))
+                throw new ArgumentException("密码文件名不能为空", nameof(fileName));
+            var name = Path.GetFileName(fileName);
+            if (!name.EndsWith(".pwd", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("密码文件扩展名必须是 .pwd", nameof(fileName));
+            return Path.Combine(GetPwdDirectory(), name);
+        }
+
+        /// <summary>通过统一入口读取密码，保持对原有 CBC/GCM 密码文件的完全兼容。</summary>
+        public static string LoadPassword(string filePath)
+        {
+            return PasswordFileHelper.LoadPasswordFromFile(filePath);
+        }
+
+        /// <summary>通过统一入口保存密码；底层格式仍由 PasswordFileHelper 维护。</summary>
+        public static void SavePassword(string password, string filePath)
+        {
+            EnsurePwdDirectory();
+            PasswordFileHelper.SavePasswordToFile(password, filePath);
+        }
+
+        /// <summary>流式计算密码文件指纹，避免 UI 层读取并复制完整文件。</summary>
+        public static byte[] ComputeFingerprint(string filePath)
+        {
+            using (var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, FileOptions.SequentialScan))
+            using (var sha = SHA256.Create())
+                return sha.ComputeHash(stream);
         }
 
         /// <summary>

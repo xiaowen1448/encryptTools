@@ -40,6 +40,8 @@ namespace EncryptTools
     /// 回调可能在后台线程调用；若需要更新 UI 请在回调内做线程切换。
     /// </summary>
     public Action<long, long>? FileProgress { get; set; }
+        /// <summary>扫描目录阶段的进度。用于在真正加解密前展示已读取文件数和大小。</summary>
+        public IProgress<FileDiscoveryProgress>? DiscoveryProgress { get; set; }
         /// <summary>自定义加密后缀名（例如 .enc1 / .enc2），若为空则根据算法自动推导。</summary>
         public string? EncryptedExtension { get; set; }
         /// <summary>所选 .pwd 文件的 SHA256 指纹，用于确保“pwd 文件唯一对应解密”。</summary>
@@ -73,7 +75,8 @@ namespace EncryptTools
 
         public async Task EncryptAsync(IProgress<double> progress, CancellationToken ct)
         {
-            var files = CollectFiles(_options.SourcePath, _options.Recursive);
+            var files = (await FileDiscoveryService.DiscoverAsync(
+                _options.SourcePath, _options.Recursive, _options.DiscoveryProgress, ct).ConfigureAwait(false)).ToList();
             long totalBytes = files.Sum(f => new FileInfo(f).Length);
             long processed = 0;
 
@@ -204,7 +207,8 @@ namespace EncryptTools
         public async Task DecryptAsync(IProgress<double> progress, CancellationToken ct)
         {
             _finalDecryptOutByEncryptedSourceKey.Clear();
-            var files = CollectFiles(_options.SourcePath, _options.Recursive)
+            var files = (await FileDiscoveryService.DiscoverAsync(
+                    _options.SourcePath, _options.Recursive, _options.DiscoveryProgress, ct).ConfigureAwait(false))
                 .Where(f => CryptoService.IsWxEncryptedFile(f))
                 .ToList();
 
@@ -420,18 +424,10 @@ namespace EncryptTools
             }
         }
 
+        [Obsolete("Use FileDiscoveryService.DiscoverAsync so directory IO does not block the UI thread.")]
         private List<string> CollectFiles(string path, bool recursive)
         {
-            var files = new List<string>();
-            if (File.Exists(path))
-            {
-                files.Add(path);
-                return files;
-            }
-
-            var option = recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
-            files.AddRange(Directory.EnumerateFiles(path, "*", option));
-            return files;
+            return FileDiscoveryService.Discover(path, recursive, null, CancellationToken.None).ToList();
         }
 
         private string GetOutputFilePath(string source, bool encrypt)

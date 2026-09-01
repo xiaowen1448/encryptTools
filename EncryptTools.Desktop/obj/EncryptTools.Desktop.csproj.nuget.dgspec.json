@@ -1,24 +1,20 @@
 {
   "format": 1,
   "restore": {
-    "d:\\xiaowen_1448\\encryptTools\\EncryptTools.Desktop\\EncryptTools.Desktop.csproj": {}
+    "D:\\xiaowen_1448\\encryptTools\\EncryptTools.Desktop\\EncryptTools.Desktop.csproj": {}
   },
   "projects": {
-    "d:\\xiaowen_1448\\encryptTools\\EncryptTools.Core\\EncryptTools.Core.csproj": {
+    "D:\\xiaowen_1448\\encryptTools\\EncryptTools.Core\\EncryptTools.Core.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "d:\\xiaowen_1448\\encryptTools\\EncryptTools.Core\\EncryptTools.Core.csproj",
+        "projectUniqueName": "D:\\xiaowen_1448\\encryptTools\\EncryptTools.Core\\EncryptTools.Core.csproj",
         "projectName": "EncryptTools.Core",
-        "projectPath": "d:\\xiaowen_1448\\encryptTools\\EncryptTools.Core\\EncryptTools.Core.csproj",
+        "projectPath": "D:\\xiaowen_1448\\encryptTools\\EncryptTools.Core\\EncryptTools.Core.csproj",
         "packagesPath": "C:\\Users\\wx\\.nuget\\packages\\",
-        "outputPath": "d:\\xiaowen_1448\\encryptTools\\EncryptTools.Core\\obj\\",
+        "outputPath": "D:\\xiaowen_1448\\encryptTools\\EncryptTools.Core\\obj\\",
         "projectStyle": "PackageReference",
-        "fallbackFolders": [
-          "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"
-        ],
         "configFilePaths": [
-          "C:\\Users\\wx\\AppData\\Roaming\\NuGet\\NuGet.Config",
-          "C:\\Program Files (x86)\\NuGet\\Config\\Microsoft.VisualStudio.FallbackLocation.config"
+          "C:\\Users\\wx\\AppData\\Roaming\\NuGet\\NuGet.Config"
         ],
         "originalTargetFrameworks": [
           "net8.0"
@@ -62,25 +58,21 @@
               "privateAssets": "all"
             }
           },
-          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\8.0.419/PortableRuntimeIdentifierGraph.json"
+          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\8.0.424/PortableRuntimeIdentifierGraph.json"
         }
       }
     },
-    "d:\\xiaowen_1448\\encryptTools\\EncryptTools.Desktop\\EncryptTools.Desktop.csproj": {
+    "D:\\xiaowen_1448\\encryptTools\\EncryptTools.Desktop\\EncryptTools.Desktop.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "d:\\xiaowen_1448\\encryptTools\\EncryptTools.Desktop\\EncryptTools.Desktop.csproj",
+        "projectUniqueName": "D:\\xiaowen_1448\\encryptTools\\EncryptTools.Desktop\\EncryptTools.Desktop.csproj",
         "projectName": "encryptTools",
-        "projectPath": "d:\\xiaowen_1448\\encryptTools\\EncryptTools.Desktop\\EncryptTools.Desktop.csproj",
+        "projectPath": "D:\\xiaowen_1448\\encryptTools\\EncryptTools.Desktop\\EncryptTools.Desktop.csproj",
         "packagesPath": "C:\\Users\\wx\\.nuget\\packages\\",
-        "outputPath": "d:\\xiaowen_1448\\encryptTools\\EncryptTools.Desktop\\obj\\",
+        "outputPath": "D:\\xiaowen_1448\\encryptTools\\EncryptTools.Desktop\\obj\\",
         "projectStyle": "PackageReference",
-        "fallbackFolders": [
-          "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"
-        ],
         "configFilePaths": [
-          "C:\\Users\\wx\\AppData\\Roaming\\NuGet\\NuGet.Config",
-          "C:\\Program Files (x86)\\NuGet\\Config\\Microsoft.VisualStudio.FallbackLocation.config"
+          "C:\\Users\\wx\\AppData\\Roaming\\NuGet\\NuGet.Config"
         ],
         "originalTargetFrameworks": [
           "net8.0"
@@ -92,8 +84,8 @@
           "net8.0": {
             "targetAlias": "net8.0",
             "projectReferences": {
-              "d:\\xiaowen_1448\\encryptTools\\EncryptTools.Core\\EncryptTools.Core.csproj": {
-                "projectPath": "d:\\xiaowen_1448\\encryptTools\\EncryptTools.Core\\EncryptTools.Core.csproj"
+              "D:\\xiaowen_1448\\encryptTools\\EncryptTools.Core\\EncryptTools.Core.csproj": {
+                "projectPath": "D:\\xiaowen_1448\\encryptTools\\EncryptTools.Core\\EncryptTools.Core.csproj"
               }
             }
           }
@@ -154,7 +146,7 @@
               "privateAssets": "all"
             }
           },
-          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\8.0.419/PortableRuntimeIdentifierGraph.json"
+          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\8.0.424/PortableRuntimeIdentifierGraph.json"
         }
       }
     }

@@ -24,7 +24,10 @@ public partial class FileWorkspaceView : UserControl
     private readonly TextBox? _log;
     private readonly Action<string>? _setStatus;
     private readonly ObservableCollection<FileWorkspaceRow> _rows = new();
+    private readonly HashSet<string> _rowPaths = new(StringComparer.OrdinalIgnoreCase);
     private CancellationTokenSource? _cts;
+    private CancellationTokenSource _discoveryCts = new();
+    private readonly SemaphoreSlim _discoverySlots = new(2, 2);
     private string? _lastNonInPlaceOutputRoot;
 
     /// <summary>供 XAML 加载器 / 设计器（无参构造）；运行时应使用 <see cref="FileWorkspaceView(TextBox?, Action{string}?)" />。</summary>
@@ -55,11 +58,25 @@ public partial class FileWorkspaceView : UserControl
 
         BtnAddFiles.Click += async (_, _) => await AddFilesAsync();
         BtnAddFolder.Click += async (_, _) => await AddFolderAsync();
-        BtnClear.Click += (_, _) => _rows.Clear();
+        BtnClear.Click += (_, _) =>
+        {
+            _discoveryCts.Cancel();
+            _discoveryCts.Dispose();
+            _discoveryCts = new CancellationTokenSource();
+            _rows.Clear();
+            _rowPaths.Clear();
+            SetStatusSafe("列表已清空。");
+        };
         BtnPastePaths.Click += async (_, _) => await PastePathsFromClipboardAsync();
         BtnEncrypt.Click += async (_, _) => await RunEncryptAsync();
         BtnDecrypt.Click += async (_, _) => await RunDecryptAsync();
-        BtnCancel.Click += (_, _) => CancelRun();
+        BtnCancel.Click += (_, _) =>
+        {
+            BtnCancel.IsEnabled = false;
+            SetStatusSafe("正在停止…");
+            WriteLog("正在停止当前任务…");
+            CancelRun();
+        };
 
         DragDrop.SetAllowDrop(this, true);
         DragDrop.SetAllowDrop(DropZone, true);
@@ -92,51 +109,122 @@ public partial class FileWorkspaceView : UserControl
     /// <summary>
     /// 拖入/粘贴：对存在的文件或文件夹取绝对路径；列表展示文件名与完整路径。详细日志写入底部日志区。
     /// </summary>
-    public void ApplyDroppedPaths(IReadOnlyList<string> paths, PathImportKind kind = PathImportKind.Paste)
+    public async void ApplyDroppedPaths(IReadOnlyList<string> paths, PathImportKind kind = PathImportKind.Paste)
     {
         var tag = LogPrefix(kind);
         AppendLog($"{tag} 开始处理，共 {paths.Count} 条路径项。");
+        var verboseLog = paths.Count <= 100;
 
         var added = 0;
         var skippedDup = 0;
         var skippedInvalid = 0;
 
+        var handled = 0;
         foreach (var raw in paths)
         {
-            AppendLog($"{tag} 原始项: {ClipForLog(raw)}");
+            if (verboseLog) AppendLog($"{tag} 原始项: {ClipForLog(raw)}");
             var resolved = DragDropPaths.TryResolveToExistingLocalPath(raw);
             if (string.IsNullOrEmpty(resolved))
             {
                 skippedInvalid++;
-                AppendLog($"{tag}   → 无法解析为本地已存在的文件或文件夹，已跳过。");
+                if (verboseLog) AppendLog($"{tag}   → 无法解析为本地已存在的文件或文件夹，已跳过。");
                 continue;
             }
 
             var kindLabel = Directory.Exists(resolved) ? "文件夹" : (File.Exists(resolved) ? "文件" : "未知");
-            AppendLog($"{tag}   → 解析绝对路径: {resolved}");
-            AppendLog($"{tag}   → 类型: {kindLabel}");
+            if (verboseLog) AppendLog($"{tag}   → 解析绝对路径: {resolved}");
+            if (verboseLog) AppendLog($"{tag}   → 类型: {kindLabel}");
 
             if (TryAddPathDistinct(resolved))
             {
                 added++;
+                if (Directory.Exists(resolved))
+                    _ = DiscoverFolderForRowAsync(resolved, _discoveryCts.Token);
                 try
                 {
                     var name = Path.GetFileName(resolved.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-                    AppendLog($"{tag}   → 已加入列表（显示名: {name ?? resolved}）。");
+                    if (verboseLog) AppendLog($"{tag}   → 已加入列表（显示名: {name ?? resolved}）。");
                 }
                 catch
                 {
-                    AppendLog($"{tag}   → 已加入列表。");
+                    if (verboseLog) AppendLog($"{tag}   → 已加入列表。");
                 }
             }
             else
             {
                 skippedDup++;
-                AppendLog($"{tag}   → 与列表中已有项路径相同，跳过重复。");
+                if (verboseLog) AppendLog($"{tag}   → 与列表中已有项路径相同，跳过重复。");
+            }
+
+            handled++;
+            if (handled % 100 == 0)
+            {
+                SetStatusSafe($"正在加入文件加密区… {handled}/{paths.Count}");
+                await Task.Yield();
             }
         }
 
         AppendLog($"{tag} 结束：新增 {added} 条，重复跳过 {skippedDup}，无效跳过 {skippedInvalid}。");
+    }
+
+    private async Task DiscoverFolderForRowAsync(string path, CancellationToken cancellationToken)
+    {
+        var entered = false;
+        try
+        {
+            await _discoverySlots.WaitAsync(cancellationToken);
+            entered = true;
+            SetStatusSafe($"正在读取文件夹：{Path.GetFileName(path)}");
+            var latestFiles = 0L;
+            var latestBytes = 0L;
+            var progress = new Progress<FileDiscoveryProgress>(p =>
+            {
+                latestFiles = p.FilesFound;
+                latestBytes = p.BytesFound;
+                RunUi(() =>
+                {
+                    var row = FindRow(path);
+                    row?.UpdateDiscovery(p.FilesFound, p.BytesFound, completed: false);
+                    SetStatusSafe($"正在读取文件… 已发现 {p.FilesFound} 个，{FormatSize(p.BytesFound)}");
+                });
+            });
+
+            await FileDiscoveryService.DiscoverAsync(path, recursive: true, progress, cancellationToken);
+            RunUi(() =>
+            {
+                var row = FindRow(path);
+                row?.UpdateDiscovery(latestFiles, latestBytes, completed: true);
+                SetStatusSafe($"文件夹读取完成：{latestFiles} 个文件，{FormatSize(latestBytes)}");
+            });
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            RunUi(() =>
+            {
+                var row = FindRow(path);
+                if (row != null) row.StatusText = "读取失败";
+            });
+            AppendLog($"[文件工作区·读取] {path}: {ex.Message}");
+        }
+        finally
+        {
+            if (entered) _discoverySlots.Release();
+        }
+    }
+
+    private static string FormatSize(long bytes)
+    {
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024L * 1024) return (bytes / 1024d).ToString("0.##") + " KB";
+        if (bytes < 1024L * 1024 * 1024) return (bytes / (1024d * 1024)).ToString("0.##") + " MB";
+        return (bytes / (1024d * 1024 * 1024)).ToString("0.##") + " GB";
+    }
+
+    private IProgress<FileDiscoveryProgress> CreateOperationDiscoveryProgress(string operation)
+    {
+        return new Progress<FileDiscoveryProgress>(p =>
+            SetStatusSafe($"{operation}前读取文件… 已发现 {p.FilesFound} 个，{FormatSize(p.BytesFound)}"));
     }
 
     private static string LogPrefix(PathImportKind kind) => kind switch
@@ -223,7 +311,7 @@ public partial class FileWorkspaceView : UserControl
         if (dirs.Count == 0) return;
         var p = DragDropPaths.TryGetPathFromStorageItem(dirs[0]) ?? dirs[0].TryGetLocalPath();
         if (!string.IsNullOrEmpty(p))
-            AddPathDistinct(p);
+            ApplyDroppedPaths(new[] { p }, PathImportKind.Paste);
     }
 
     private async Task PastePathsFromClipboardAsync()
@@ -244,7 +332,9 @@ public partial class FileWorkspaceView : UserControl
         {
             var row = FindRow(oldPath);
             if (row == null) return;
+            _rowPaths.Remove(NormalizePath(oldPath));
             row.RefreshFromPath(newPath);
+            _rowPaths.Add(NormalizePath(newPath));
         });
     }
 
@@ -269,12 +359,14 @@ public partial class FileWorkspaceView : UserControl
 
     private bool TryAddPathDistinct(string p)
     {
-        var norm = Path.GetFullPath(p);
-        if (_rows.Any(x => string.Equals(Path.GetFullPath(x.FullPath), norm, StringComparison.OrdinalIgnoreCase)))
+        var norm = NormalizePath(p);
+        if (!_rowPaths.Add(norm))
             return false;
-        _rows.Add(FileWorkspaceRow.FromPath(p));
+        _rows.Add(FileWorkspaceRow.FromPath(norm));
         return true;
     }
+
+    private static string NormalizePath(string path) => Path.GetFullPath(path);
 
     private void UpdateRowProgress(string sourcePath, int percent, bool decryptMode)
     {
@@ -330,9 +422,9 @@ public partial class FileWorkspaceView : UserControl
         if (CbPwdFile.SelectedIndex <= 0) return null;
         if (CbPwdFile.SelectedItem is not string name || !name.EndsWith(".pwd", StringComparison.OrdinalIgnoreCase))
             return null;
-        var path = Path.Combine(PasswordFileService.GetPwdDirectory(), name);
+        var path = PasswordFileService.GetPath(name);
         if (!File.Exists(path)) return null;
-        try { return PasswordFileHelper.LoadPasswordFromFile(path); }
+        try { return PasswordFileService.LoadPassword(path); }
         catch { return null; }
     }
 
@@ -341,7 +433,7 @@ public partial class FileWorkspaceView : UserControl
         if (CbPwdFile.SelectedIndex <= 0) return null;
         if (CbPwdFile.SelectedItem is not string name || !name.EndsWith(".pwd", StringComparison.OrdinalIgnoreCase))
             return null;
-        var path = Path.Combine(PasswordFileService.GetPwdDirectory(), name);
+        var path = PasswordFileService.GetPath(name);
         return File.Exists(path) ? path : null;
     }
 
@@ -350,7 +442,7 @@ public partial class FileWorkspaceView : UserControl
         try
         {
             if (string.IsNullOrEmpty(pwdPath) || !File.Exists(pwdPath)) return null;
-            return System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(pwdPath));
+            return PasswordFileService.ComputeFingerprint(pwdPath);
         }
         catch { return null; }
     }
@@ -430,6 +522,7 @@ public partial class FileWorkspaceView : UserControl
                     Iterations = 200_000,
                     AesKeySizeBits = 256,
                     Log = WriteLog,
+                    DiscoveryProgress = CreateOperationDiscoveryProgress("加密"),
                     FileProgress = (p, t) => RunUi(() => SetStatusSafe($"执行加密中… ({p}/{t})")),
                     EncryptedExtension = encryptedExt,
                     PasswordFileHash = pwdHash
@@ -521,6 +614,7 @@ public partial class FileWorkspaceView : UserControl
                         Iterations = 200_000,
                         AesKeySizeBits = 256,
                         Log = WriteLog,
+                        DiscoveryProgress = CreateOperationDiscoveryProgress("解密"),
                         FileProgress = (p, t) => RunUi(() => SetStatusSafe($"执行解密中… ({p}/{t})")),
                         EncryptedExtension = encryptedExt,
                         PasswordFileHash = pwdHash
@@ -558,6 +652,7 @@ public partial class FileWorkspaceView : UserControl
                     Iterations = 200_000,
                     AesKeySizeBits = 256,
                     Log = WriteLog,
+                    DiscoveryProgress = CreateOperationDiscoveryProgress("解密"),
                     FileProgress = (p, t) => RunUi(() => SetStatusSafe($"执行解密中… ({p}/{t})")),
                     EncryptedExtension = encryptedExt,
                     PasswordFileHash = pwdHash

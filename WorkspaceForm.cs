@@ -14,6 +14,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using EncryptTools.Ui;
 using EncryptTools.PasswordFile;
+using EncryptTools.MachineCode;
 
 namespace EncryptTools
 {
@@ -52,6 +53,10 @@ namespace EncryptTools
             public ComboBox? CbPwdFile;
             public ComboBox? CbAlgo;
             public ComboBox? CbSuffix;
+            public CancellationTokenSource? OperationCts;
+            public Button? BtnStartEncrypt;
+            public Button? BtnStartDecrypt;
+            public Button? BtnStop;
             /// <summary>不勾选覆盖时，上次加密使用的输出目录（UUID_密码文件名_output），解密时从此目录读取。</summary>
             public string? LastNonInPlaceOutputRoot;
         }
@@ -404,7 +409,7 @@ namespace EncryptTools
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 3
+                RowCount = 4
 
             };
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // 工具栏，换行时增高，下方预览区自动缩小
@@ -472,8 +477,9 @@ namespace EncryptTools
             var chkSelfExe = new CheckBox { Text = "加密为可运行的exe", AutoSize = true, Margin = new Padding(8, 4, 4, 2) };
             var chkOverwrite = new CheckBox { Text = "覆盖原文件", AutoSize = true, Margin = new Padding(0, 4, 4, 2), Checked = true };
             var chkRandomFileName = new CheckBox { Text = "随机文件名", AutoSize = true, Margin = new Padding(0, 4, 12, 2), Checked = false };
-            var btnEncrypt = new Button { Text = "执行加密",  AutoSize = true, Margin = new Padding(4, 0, 4, 4) };
-            var btnDecrypt = new Button { Text = "执行解密",  AutoSize = true, Margin = new Padding(4, 0, 4, 4) };
+            var btnEncrypt = new Button { Text = "启动加密",  AutoSize = true, Margin = new Padding(4, 0, 4, 4) };
+            var btnDecrypt = new Button { Text = "启动解密",  AutoSize = true, Margin = new Padding(4, 0, 4, 4) };
+            var btnStop = new Button { Text = "停止", AutoSize = true, Margin = new Padding(4, 0, 4, 4), Enabled = false };
             var btnClear = new Button { Text = "清空", AutoSize = true, Margin = new Padding(4, 0, 4, 4) };
 
             toolbar.Controls.Add(btnSelectFile);
@@ -490,6 +496,7 @@ namespace EncryptTools
             toolbar.Controls.Add(chkRandomFileName);
             toolbar.Controls.Add(btnEncrypt);
             toolbar.Controls.Add(btnDecrypt);
+            toolbar.Controls.Add(btnStop);
             toolbar.Controls.Add(btnClear);
 
             // 中部：仅文件/文件夹预览列表
@@ -602,6 +609,9 @@ namespace EncryptTools
                 CbAlgo = cbAlgo,
                 CbSuffix = cbSuffix
             };
+            ctx.BtnStartEncrypt = btnEncrypt;
+            ctx.BtnStartDecrypt = btnDecrypt;
+            ctx.BtnStop = btnStop;
             // 将底部中部的就绪 Label 引用保存到上下文中，便于执行时展示每个工作区的处理进度文本
             ctx.CenterStatusLabel = lblStatus;
             tab.Tag = ctx;
@@ -619,8 +629,9 @@ namespace EncryptTools
             void UpdateEncryptDecryptEnabled()
             {
                 bool hasPwd = cbPwdFile.SelectedIndex > 0 && cbPwdFile.SelectedItem is string s && s != "(未选择)";
-                btnEncrypt.Enabled = hasPwd;
-                btnDecrypt.Enabled = hasPwd;
+                bool idle = ctx.OperationCts == null;
+                btnEncrypt.Enabled = hasPwd && idle;
+                btnDecrypt.Enabled = hasPwd && idle;
             }
             cbPwdFile.SelectedIndexChanged += (_, __) => UpdateEncryptDecryptEnabled();
             // 算法变化时自动联动默认后缀：AES-256-GCM -> .enc2，其它 -> .enc1
@@ -659,8 +670,16 @@ namespace EncryptTools
 
             btnSelectFile.Click += (_, __) => SelectSourceFiles(ctx);
             btnSelectFolder.Click += (_, __) => SelectSourceFolder(ctx);
-            btnEncrypt.Click += async (_, __) => await ExecuteEncryptWorkspace(ctx);
-            btnDecrypt.Click += async (_, __) => await ExecuteDecryptWorkspace(ctx);
+            btnEncrypt.Click += async (_, __) => await RunFileOperationAsync(ctx, true);
+            btnDecrypt.Click += async (_, __) => await RunFileOperationAsync(ctx, false);
+            btnStop.Click += (_, __) =>
+            {
+                if (ctx.OperationCts == null) return;
+                btnStop.Enabled = false;
+                lblStatus.Text = "正在停止…";
+                ctx.LogBox.AppendText($"[{DateTime.Now:HH:mm:ss}] 正在停止当前任务…{Environment.NewLine}");
+                ctx.OperationCts.Cancel();
+            };
             btnClear.Click += (_, __) =>
             {
                 lvFiles.Items.Clear();
@@ -880,15 +899,15 @@ namespace EncryptTools
                 BackColor = SystemColors.Control
             };
 
-            // 简化布局：只有一行工具栏 + 程序列表
+            // 机器码工作区仅保留授权功能；程序选择与程序加密位于独立文件工作区。
             var root = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 3
+                RowCount = 2,
+                Padding = new Padding(12)
             };
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // 工具栏
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // 主区域（程序预览）
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // 机器码授权区
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));   // 底部状态条
 
             // 工具栏：选择程序 + 图标选择 + 加密按钮 + 清空按钮
@@ -963,6 +982,43 @@ namespace EncryptTools
             toolbar.Controls.Add(btnImportIcon);
             toolbar.Controls.Add(btnEncrypt);
             toolbar.Controls.Add(btnClear);
+
+            // 机器码授权区：整合 MachineCodeTool + LicenseMaker 的完整闭环。
+            var licensePanel = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                ColumnCount = 8,
+                Padding = new Padding(6, 6, 6, 4),
+                BackColor = Color.White
+            };
+            var txtMachineCode = new TextBox { Width = 360, Font = new Font("Consolas", 9F), Margin = new Padding(4, 2, 8, 2) };
+            var txtDays = new NumericUpDown { Minimum = 1, Maximum = 36500, Value = 365, Width = 80, Margin = new Padding(4, 2, 8, 2) };
+            var txtCardKey = new TextBox { Dock = DockStyle.Fill, ReadOnly = true, Multiline = true, Height = 52, ScrollBars = ScrollBars.Vertical, Font = new Font("Consolas", 8.5F) };
+            var btnCurrentMachine = new Button { Text = "本机机器码", AutoSize = true };
+            var btnGenerateCard = new Button { Text = "生成卡密", AutoSize = true, BackColor = Color.FromArgb(0x41, 0x69, 0xE1), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            var btnCopyMachine = new Button { Text = "复制机器码", AutoSize = true };
+            var btnCopyCard = new Button { Text = "复制卡密", AutoSize = true, Enabled = false };
+            btnGenerateCard.FlatAppearance.BorderSize = 0;
+            licensePanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            licensePanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
+            licensePanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            licensePanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            licensePanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            licensePanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            licensePanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            licensePanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
+            licensePanel.Controls.Add(new Label { Text = "机器码:", AutoSize = true, Margin = new Padding(0, 7, 0, 0) }, 0, 0);
+            licensePanel.Controls.Add(txtMachineCode, 1, 0);
+            licensePanel.Controls.Add(btnCurrentMachine, 2, 0);
+            licensePanel.Controls.Add(btnCopyMachine, 3, 0);
+            licensePanel.Controls.Add(new Label { Text = "授权天数:", AutoSize = true, Margin = new Padding(8, 7, 0, 0) }, 4, 0);
+            licensePanel.Controls.Add(txtDays, 5, 0);
+            licensePanel.Controls.Add(btnGenerateCard, 6, 0);
+            licensePanel.Controls.Add(new Label { Text = "卡密:", AutoSize = true, Margin = new Padding(0, 7, 0, 0) }, 0, 1);
+            licensePanel.Controls.Add(txtCardKey, 1, 1);
+            licensePanel.SetColumnSpan(txtCardKey, 6);
+            licensePanel.Controls.Add(btnCopyCard, 7, 1);
 
             // 中部：程序预览列表（简化版，去掉机器码列）
             var lvPrograms = new ListView
@@ -1210,9 +1266,8 @@ namespace EncryptTools
             var lblStatus = new Label { Text = "就绪", Dock = DockStyle.Left, AutoSize = false, TextAlign = ContentAlignment.MiddleLeft, Width = 300 };
             bottomStatus.Controls.Add(lblStatus);
 
-            root.Controls.Add(toolbar, 0, 0);
-            root.Controls.Add(lvPrograms, 0, 1);
-            root.Controls.Add(bottomStatus, 0, 2);
+            root.Controls.Add(licensePanel, 0, 0);
+            root.Controls.Add(bottomStatus, 0, 1);
 
             tab.Controls.Add(root);
 
@@ -1238,6 +1293,37 @@ namespace EncryptTools
 
             // 捕获ctx变量用于lambda表达式
             var capturedCtx = ctx;
+
+            btnCurrentMachine.Click += (_, __) =>
+            {
+                try { txtMachineCode.Text = MachineLicenseService.GetCurrentMachineCode(); }
+                catch (Exception ex) { capturedCtx.LogBox.AppendText($"[{DateTime.Now:HH:mm:ss}] 获取机器码失败: {ex.Message}{Environment.NewLine}"); }
+            };
+            btnCopyMachine.Click += (_, __) =>
+            {
+                if (!string.IsNullOrWhiteSpace(txtMachineCode.Text)) Clipboard.SetText(txtMachineCode.Text.Trim());
+            };
+            btnGenerateCard.Click += (_, __) =>
+            {
+                try
+                {
+                    var backupDir = Path.Combine(AppContext.BaseDirectory, "licenses");
+                    var result = MachineLicenseService.CreateCardKey(txtMachineCode.Text.Trim(), (int)txtDays.Value, backupDir);
+                    txtCardKey.Text = result.CardKey;
+                    btnCopyCard.Enabled = true;
+                    capturedCtx.LogBox.AppendText($"[{DateTime.Now:HH:mm:ss}] 已生成卡密: {result.LicenseId}，有效 {result.Days} 天{Environment.NewLine}");
+                    capturedCtx.LogBox.AppendText($"[{DateTime.Now:HH:mm:ss}] 备份文件: {result.BackupPath}{Environment.NewLine}");
+                    lblStatus.Text = $"卡密已生成，有效期至 {DateTime.Parse(result.GeneratedDate).AddDays(result.Days):yyyy-MM-dd}";
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("生成卡密失败: " + ex.Message, "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            };
+            btnCopyCard.Click += (_, __) =>
+            {
+                if (!string.IsNullOrWhiteSpace(txtCardKey.Text)) Clipboard.SetText(txtCardKey.Text.Trim());
+            };
 
             // 加密按钮点击事件处理程序 - 简化版：直接加密，不依赖外部key/lic
             btnEncrypt.Click += async (_, __) =>
@@ -1338,15 +1424,10 @@ namespace EncryptTools
                 byte[] originalExeBytes = File.ReadAllBytes(originalExePath);
                 ctx.LogBox.AppendText($"[{DateTime.Now:HH:mm:ss}] 已读取原程序: {originalExePath} (大小: {originalExeBytes.Length} 字节){Environment.NewLine}");
 
-                // 生成内置的RSA密钥对
-                string publicKeyXml;
-                string privateKeyXml;
-                using (var rsa = RSA.Create(2048))
-                {
-                    publicKeyXml = rsa.ToXmlString(false);
-                    privateKeyXml = rsa.ToXmlString(true);
-                }
-                ctx.LogBox.AppendText($"[{DateTime.Now:HH:mm:ss}] 已生成RSA密钥对{Environment.NewLine}");
+                // 使用与工作区卡密生成器相同的持久化密钥；包装器只需要公钥。
+                string publicKeyXml = MachineLicenseService.LoadPublicKey();
+                string privateKeyXml = "";
+                ctx.LogBox.AppendText($"[{DateTime.Now:HH:mm:ss}] 已加载机器码授权公钥{Environment.NewLine}");
 
                 // 创建包装器程序代码 - 包含防复制和防泄密功能
                 string wrapperCode = GenerateProtectedWrapperCode(publicKeyXml, privateKeyXml, originalExeBytes);
@@ -1561,7 +1642,6 @@ namespace EncryptTools
             sb.AppendLine("using System.Management;");
             sb.AppendLine("using System.Security.Cryptography;");
             sb.AppendLine("using System.Text;");
-            sb.AppendLine("using System.Text.Json;");
             sb.AppendLine("using System.Windows.Forms;");
             sb.AppendLine("");
             sb.AppendLine("namespace Wrapper");
@@ -1810,7 +1890,7 @@ namespace EncryptTools
             sb.AppendLine("                    return false;");
             sb.AppendLine("");
             sb.AppendLine("                // 验证签名");
-            sb.AppendLine("                string signData = $\"{lic.machine}|{lic.days}|{lic.licId}\";");
+            sb.AppendLine("                string signData = $\"{lic.machine}|{lic.days}|{lic.licId}|{lic.genDate}\";");
             sb.AppendLine("                using (var rsa = GetPublicKey())");
             sb.AppendLine("                {");
             sb.AppendLine("                    byte[] data = Encoding.UTF8.GetBytes(signData);");
@@ -1820,7 +1900,8 @@ namespace EncryptTools
             sb.AppendLine("                }");
             sb.AppendLine("");
             sb.AppendLine("                // 验证有效期");
-            sb.AppendLine("                DateTime createTime = File.GetCreationTime(licPath);");
+            sb.AppendLine("                DateTime createTime;");
+            sb.AppendLine("                if (!DateTime.TryParse(lic.genDate, out createTime)) createTime = File.GetCreationTime(licPath);");
             sb.AppendLine("                DateTime expireDate = createTime.AddDays(int.Parse(lic.days));");
             sb.AppendLine("                return DateTime.Now <= expireDate;");
             sb.AppendLine("            }");
@@ -1831,7 +1912,7 @@ namespace EncryptTools
             sb.AppendLine("        {");
             sb.AppendLine("            try");
             sb.AppendLine("            {");
-            sb.AppendLine("                return System.Text.Json.JsonSerializer.Deserialize<License>(json);");
+            sb.AppendLine("                return ParseLicenseManual(json);");
             sb.AppendLine("            }");
             sb.AppendLine("            catch { return null; }");
             sb.AppendLine("        }");
@@ -1909,6 +1990,42 @@ namespace EncryptTools
             sb.AppendLine("                MessageBox.Show($\"启动失败: {ex.Message}\", \"错误\", MessageBoxButtons.OK, MessageBoxIcon.Error);");
             sb.AppendLine("            }");
             sb.AppendLine("        }");
+            sb.AppendLine("");
+            sb.AppendLine("        /// <summary>");
+            sb.AppendLine("        /// 手动解析License JSON");
+            sb.AppendLine("        /// </summary>");
+            sb.AppendLine("        private static License ParseLicenseManual(string json)");
+            sb.AppendLine("        {");
+            sb.AppendLine("            try");
+            sb.AppendLine("            {");
+            sb.AppendLine("                var lic = new License();");
+            sb.AppendLine("                lic.machine = ExtractJsonValue(json, \"machine\");");
+            sb.AppendLine("                lic.days = ExtractJsonValue(json, \"days\");");
+            sb.AppendLine("                lic.licId = ExtractJsonValue(json, \"licId\");");
+            sb.AppendLine("                lic.sign = ExtractJsonValue(json, \"sign\");");
+            sb.AppendLine("                lic.genDate = ExtractJsonValue(json, \"genDate\");");
+            sb.AppendLine("                return lic;");
+            sb.AppendLine("            }");
+            sb.AppendLine("            catch { return null; }");
+            sb.AppendLine("        }");
+            sb.AppendLine("");
+            sb.AppendLine("        /// <summary>");
+            sb.AppendLine("        /// 从JSON中提取字段值");
+            sb.AppendLine("        /// </summary>");
+            sb.AppendLine("        private static string ExtractJsonValue(string json, string key)");
+            sb.AppendLine("        {");
+            sb.AppendLine("            try");
+            sb.AppendLine("            {");
+            sb.AppendLine("                string search = \"\\\"\" + key + \"\\\":\\\"\";");
+            sb.AppendLine("                int start = json.IndexOf(search);");
+            sb.AppendLine("                if (start < 0) return null;");
+            sb.AppendLine("                start += search.Length;");
+            sb.AppendLine("                int end = json.IndexOf(\"\\\"\", start);");
+            sb.AppendLine("                if (end < 0) return null;");
+            sb.AppendLine("                return json.Substring(start, end - start);");
+            sb.AppendLine("            }");
+            sb.AppendLine("            catch { return null; }");
+            sb.AppendLine("        }");
             sb.AppendLine("    }");
             sb.AppendLine("");
             sb.AppendLine("    public class License");
@@ -1917,6 +2034,7 @@ namespace EncryptTools
             sb.AppendLine("        public string days { get; set; }");
             sb.AppendLine("        public string licId { get; set; }");
             sb.AppendLine("        public string sign { get; set; }");
+            sb.AppendLine("        public string genDate { get; set; }");
             sb.AppendLine("    }");
             sb.AppendLine("");
             sb.AppendLine("    // 激活窗口");
@@ -2028,7 +2146,7 @@ namespace EncryptTools
             sb.AppendLine("                string licJson = DecryptCardKey(cardKey, key);");
             sb.AppendLine("                if (string.IsNullOrEmpty(licJson)) return false;");
             sb.AppendLine("");
-            sb.AppendLine("                var lic = System.Text.Json.JsonSerializer.Deserialize<License>(licJson);");
+            sb.AppendLine("                var lic = ParseLicenseManual(licJson);");
             sb.AppendLine("                if (lic == null) return false;");
             sb.AppendLine("");
             sb.AppendLine("                // 验证机器码");
@@ -2036,7 +2154,7 @@ namespace EncryptTools
             sb.AppendLine("                    return false;");
             sb.AppendLine("");
             sb.AppendLine("                // 验证签名");
-            sb.AppendLine("                string signData = $\"{lic.machine}|{lic.days}|{lic.licId}\";");
+            sb.AppendLine("                string signData = $\"{lic.machine}|{lic.days}|{lic.licId}|{lic.genDate}\";");
             sb.AppendLine("                byte[] data = Encoding.UTF8.GetBytes(signData);");
             sb.AppendLine("                byte[] sign = Convert.FromBase64String(lic.sign);");
             sb.AppendLine("                if (!_publicKey.VerifyData(data, sign, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))");
@@ -2407,7 +2525,7 @@ namespace EncryptTools
             sb.AppendLine("        {");
             sb.AppendLine("            try");
             sb.AppendLine("            {");
-            sb.AppendLine("                Log(\"LaunchOriginalProgram 开始（安全模式）\");");
+            sb.AppendLine("                Log(\"LaunchOriginalProgram 开始（内存加载模式）\");");
             sb.AppendLine("                var exeBytes = Convert.FromBase64String(EmbeddedOriginalExe);");
             sb.AppendLine("                Log($\"EXE字节数: {exeBytes.Length}\");");
             sb.AppendLine("                ");
@@ -2421,28 +2539,11 @@ namespace EncryptTools
             sb.AppendLine("                    return null;");
             sb.AppendLine("                }");
             sb.AppendLine("                ");
-            sb.AppendLine("                // 在原程序目录创建临时文件（使用原程序名称，避免依赖问题）");
-            sb.AppendLine("                string originalExeName = Path.GetFileName(Application.ExecutablePath);");
-            sb.AppendLine("                string tempPath = Path.Combine(appDir, \"_temp_\" + Guid.NewGuid().ToString(\"N\").Substring(0, 8) + \"_\" + originalExeName);");
-            sb.AppendLine("                Log($\"写入临时EXE: {tempPath}\");");
-            sb.AppendLine("                File.WriteAllBytes(tempPath, exeBytes);");
-            sb.AppendLine("                try { File.SetAttributes(tempPath, FileAttributes.Hidden); } catch { }");
-            sb.AppendLine("                ");
-            sb.AppendLine("                // 验证EXE文件是否写入成功");
-            sb.AppendLine("                if (!File.Exists(tempPath))");
-            sb.AppendLine("                {");
-            sb.AppendLine("                    Log(\"错误: 临时文件创建失败\");");
-            sb.AppendLine("                    MessageBox.Show(\"临时文件创建失败\", \"错误\", MessageBoxButtons.OK, MessageBoxIcon.Error);");
-            sb.AppendLine("                    return null;");
-            sb.AppendLine("                }");
-            sb.AppendLine("                Log(\"临时文件创建成功\");");
-            sb.AppendLine("");
             sb.AppendLine("                // 添加防调试检测");
             sb.AppendLine("                if (System.Diagnostics.Debugger.IsAttached)");
             sb.AppendLine("                {");
             sb.AppendLine("                    Log(\"检测到调试器，拒绝启动\");");
             sb.AppendLine("                    MessageBox.Show(\"检测到调试器，程序拒绝启动\", \"安全警告\", MessageBoxButtons.OK, MessageBoxIcon.Warning);");
-            sb.AppendLine("                    try { File.Delete(tempPath); } catch { }");
             sb.AppendLine("                    return null;");
             sb.AppendLine("                }");
             sb.AppendLine("");
@@ -2464,56 +2565,13 @@ namespace EncryptTools
             sb.AppendLine("                    {");
             sb.AppendLine("                        Log($\"检测到调试器进程: {proc.ProcessName}\");");
             sb.AppendLine("                        MessageBox.Show($\"检测到调试器进程: {proc.ProcessName}\\n程序拒绝启动\", \"安全警告\", MessageBoxButtons.OK, MessageBoxIcon.Warning);");
-            sb.AppendLine("                        try { File.Delete(tempPath); } catch { }");
             sb.AppendLine("                        return null;");
             sb.AppendLine("                    }");
             sb.AppendLine("                }");
             sb.AppendLine("");
-            sb.AppendLine("                var psi = new System.Diagnostics.ProcessStartInfo");
-            sb.AppendLine("                {");
-            sb.AppendLine("                    FileName = tempPath,");
-            sb.AppendLine("                    UseShellExecute = true,");
-            sb.AppendLine("                    WorkingDirectory = appDir  // 使用原程序目录");
-            sb.AppendLine("                };");
-            sb.AppendLine("                Log($\"启动进程: {tempPath}\");");
-            sb.AppendLine("");
-            sb.AppendLine("                var process = System.Diagnostics.Process.Start(psi);");
-            sb.AppendLine("");
-            sb.AppendLine("                if (process == null)");
-            sb.AppendLine("                {");
-            sb.AppendLine("                    Log(\"错误: Process.Start 返回 null\");");
-            sb.AppendLine("                    MessageBox.Show(\"启动程序失败：无法创建进程\", \"错误\", MessageBoxButtons.OK, MessageBoxIcon.Error);");
-            sb.AppendLine("                    return null;");
-            sb.AppendLine("                }");
-            sb.AppendLine("                Log($\"进程已启动，ID: {process.Id}\");");
-            sb.AppendLine("");
-            sb.AppendLine("                // 等待一下检查进程是否真的在运行");
-            sb.AppendLine("                System.Threading.Thread.Sleep(500);");
-            sb.AppendLine("                try");
-            sb.AppendLine("                {");
-            sb.AppendLine("                    process.Refresh();");
-            sb.AppendLine("                    Log($\"进程状态: {process.Responding}, 已退出: {process.HasExited}\");");
-            sb.AppendLine("                    if (process.HasExited)");
-            sb.AppendLine("                    {");
-            sb.AppendLine("                        Log($\"进程已退出，退出码: {process.ExitCode}\");");
-            sb.AppendLine("                        MessageBox.Show($\"程序启动后立即退出，退出码: {process.ExitCode}\\n请检查程序依赖或配置。\", \"启动失败\", MessageBoxButtons.OK, MessageBoxIcon.Error);");
-            sb.AppendLine("                        return null;");
-            sb.AppendLine("                    }");
-            sb.AppendLine("                }");
-            sb.AppendLine("                catch (Exception checkEx)");
-            sb.AppendLine("                {");
-            sb.AppendLine("                    Log($\"检查进程状态时出错: {checkEx.Message}\");");
-            sb.AppendLine("                }");
-            sb.AppendLine("");
-            sb.AppendLine("                // 等待进程退出后立即清理临时文件");
-            sb.AppendLine("                process.EnableRaisingEvents = true;");
-            sb.AppendLine("                process.Exited += (s, e) =>");
-            sb.AppendLine("                {");
-            sb.AppendLine("                    Log(\"原程序已退出，立即清理临时文件\");");
-            sb.AppendLine("                    try { File.Delete(tempPath); } catch (Exception delEx) { Log($\"清理临时文件失败: {delEx.Message}\"); }");
-            sb.AppendLine("                };");
-            sb.AppendLine("                Log(\"LaunchOriginalProgram 完成，返回进程对象\");");
-            sb.AppendLine("                return process;");
+            sb.AppendLine("                // 使用内存加载技术运行程序");
+            sb.AppendLine("                Log(\"使用内存加载技术启动程序\");");
+            sb.AppendLine("                return LaunchFromMemory(exeBytes, appDir);");
             sb.AppendLine("            }");
             sb.AppendLine("            catch (Exception ex)");
             sb.AppendLine("            {");
@@ -2522,6 +2580,132 @@ namespace EncryptTools
             sb.AppendLine("                return null;");
             sb.AppendLine("            }");
             sb.AppendLine("        }");
+            sb.AppendLine("");
+            sb.AppendLine("        /// <summary>");
+            sb.AppendLine("        /// 从内存加载并运行程序 - 使用临时文件+立即删除方案");
+            sb.AppendLine("        /// </summary>");
+            sb.AppendLine("        private static System.Diagnostics.Process LaunchFromMemory(byte[] exeBytes, string workingDirectory)");
+            sb.AppendLine("        {");
+            sb.AppendLine("            try");
+            sb.AppendLine("            {");
+            sb.AppendLine("                Log(\"LaunchFromMemory 开始\");");
+            sb.AppendLine("");
+            sb.AppendLine("                // 获取原始程序名称（不含扩展名）");
+            sb.AppendLine("                string originalName = Path.GetFileNameWithoutExtension(Application.ExecutablePath);");
+            sb.AppendLine("                string tempPath = Path.Combine(workingDirectory, originalName + \"_\" + Guid.NewGuid().ToString(\"N\").Substring(0, 6) + \".exe\");");
+            sb.AppendLine("");
+            sb.AppendLine("                Log($\"创建临时文件: {tempPath}\");");
+            sb.AppendLine("");
+            sb.AppendLine("                // 写入临时文件");
+            sb.AppendLine("                File.WriteAllBytes(tempPath, exeBytes);");
+            sb.AppendLine("");
+            sb.AppendLine("                // 设置文件属性为隐藏");
+            sb.AppendLine("                try { File.SetAttributes(tempPath, FileAttributes.Hidden); } catch { }");
+            sb.AppendLine("");
+            sb.AppendLine("                // 创建启动信息");
+            sb.AppendLine("                var psi = new System.Diagnostics.ProcessStartInfo");
+            sb.AppendLine("                {");
+            sb.AppendLine("                    FileName = tempPath,");
+            sb.AppendLine("                    UseShellExecute = false,");
+            sb.AppendLine("                    WorkingDirectory = workingDirectory");
+            sb.AppendLine("                };");
+            sb.AppendLine("");
+            sb.AppendLine("                Log($\"启动进程: {tempPath}\");");
+            sb.AppendLine("                var process = System.Diagnostics.Process.Start(psi);");
+            sb.AppendLine("");
+            sb.AppendLine("                if (process == null)");
+            sb.AppendLine("                {");
+            sb.AppendLine("                    Log(\"错误: Process.Start 返回 null\");");
+            sb.AppendLine("                    try { File.Delete(tempPath); } catch { }");
+            sb.AppendLine("                    return null;");
+            sb.AppendLine("                }");
+            sb.AppendLine("");
+            sb.AppendLine("                Log($\"进程已启动，ID: {process.Id}\");");
+            sb.AppendLine("");
+            sb.AppendLine("                // 立即尝试删除临时文件（进程已启动，文件句柄被占用，但系统允许删除）");
+            sb.AppendLine("                System.Threading.Thread.Sleep(100);");
+            sb.AppendLine("                try");
+            sb.AppendLine("                {");
+            sb.AppendLine("                    File.Delete(tempPath);");
+            sb.AppendLine("                    Log(\"临时文件已立即删除\");");
+            sb.AppendLine("                }");
+            sb.AppendLine("                catch (Exception delEx)");
+            sb.AppendLine("                {");
+            sb.AppendLine("                    Log($\"立即删除失败，将在进程退出后删除: {delEx.Message}\");");
+            sb.AppendLine("                    // 如果立即删除失败，在进程退出后删除");
+            sb.AppendLine("                    process.EnableRaisingEvents = true;");
+            sb.AppendLine("                    process.Exited += (s, e) =>");
+            sb.AppendLine("                    {");
+            sb.AppendLine("                        try");
+            sb.AppendLine("                        {");
+            sb.AppendLine("                            // 等待一段时间确保文件句柄释放");
+            sb.AppendLine("                            System.Threading.Thread.Sleep(500);");
+            sb.AppendLine("                            File.Delete(tempPath);");
+            sb.AppendLine("                            Log(\"进程退出后临时文件已删除\");");
+            sb.AppendLine("                        }");
+            sb.AppendLine("                        catch (Exception ex)");
+            sb.AppendLine("                        {");
+            sb.AppendLine("                            Log($\"进程退出后删除临时文件失败: {ex.Message}\");");
+            sb.AppendLine("                        }");
+            sb.AppendLine("                    };");
+            sb.AppendLine("                }");
+            sb.AppendLine("");
+            sb.AppendLine("                Log(\"LaunchFromMemory 完成\");");
+            sb.AppendLine("                return process;");
+            sb.AppendLine("            }");
+            sb.AppendLine("            catch (Exception ex)");
+            sb.AppendLine("            {");
+            sb.AppendLine("                Log($\"内存加载失败: {ex.Message}\");");
+            sb.AppendLine("                MessageBox.Show($\"启动失败: {ex.Message}\", \"错误\", MessageBoxButtons.OK, MessageBoxIcon.Error);");
+            sb.AppendLine("                return null;");
+            sb.AppendLine("            }");
+            sb.AppendLine("        }");
+            sb.AppendLine("");
+            sb.AppendLine("        /// <summary>");
+            sb.AppendLine("        /// 手动解析License JSON");
+            sb.AppendLine("        /// </summary>");
+            sb.AppendLine("        private static License ParseLicenseManual(string json)");
+            sb.AppendLine("        {");
+            sb.AppendLine("            try");
+            sb.AppendLine("            {");
+            sb.AppendLine("                var lic = new License();");
+            sb.AppendLine("                lic.machine = ExtractJsonValue(json, \"machine\");");
+            sb.AppendLine("                lic.days = ExtractJsonValue(json, \"days\");");
+            sb.AppendLine("                lic.licId = ExtractJsonValue(json, \"licId\");");
+            sb.AppendLine("                lic.sign = ExtractJsonValue(json, \"sign\");");
+            sb.AppendLine("                return lic;");
+            sb.AppendLine("            }");
+            sb.AppendLine("            catch { return null; }");
+            sb.AppendLine("        }");
+            sb.AppendLine("");
+            sb.AppendLine("        /// <summary>");
+            sb.AppendLine("        /// 从JSON中提取字段值");
+            sb.AppendLine("        /// </summary>");
+            sb.AppendLine("        private static string ExtractJsonValue(string json, string key)");
+            sb.AppendLine("        {");
+            sb.AppendLine("            try");
+            sb.AppendLine("            {");
+            sb.AppendLine("                string search = \"\\\"\" + key + \"\\\":\\\"\";");
+            sb.AppendLine("                int start = json.IndexOf(search);");
+            sb.AppendLine("                if (start < 0) return null;");
+            sb.AppendLine("                start += search.Length;");
+            sb.AppendLine("                int end = json.IndexOf(\"\\\"\", start);");
+            sb.AppendLine("                if (end < 0) return null;");
+            sb.AppendLine("                return json.Substring(start, end - start);");
+            sb.AppendLine("            }");
+            sb.AppendLine("            catch { return null; }");
+            sb.AppendLine("        }");
+            sb.AppendLine("    }");
+            sb.AppendLine("");
+            sb.AppendLine("    /// <summary>");
+            sb.AppendLine("    /// License模型");
+            sb.AppendLine("    /// </summary>");
+            sb.AppendLine("    public class License");
+            sb.AppendLine("    {");
+            sb.AppendLine("        public string machine { get; set; }");
+            sb.AppendLine("        public string days { get; set; }");
+            sb.AppendLine("        public string licId { get; set; }");
+            sb.AppendLine("        public string sign { get; set; }");
             sb.AppendLine("    }");
             sb.AppendLine("");
             sb.AppendLine("    public class LicenseInfo");
@@ -3066,14 +3250,14 @@ namespace EncryptTools
         {
             if (_tabWorkspaces.SelectedTab?.Tag is WorkspaceContext ctx)
             {
-                _ = ExecuteEncryptWorkspace(ctx);
+                _ = RunFileOperationAsync(ctx, true);
             }
         }
 
         private void ExecuteDecrypt()
         {
             if (_tabWorkspaces.SelectedTab?.Tag is WorkspaceContext ctx)
-                _ = ExecuteDecryptWorkspace(ctx);
+                _ = RunFileOperationAsync(ctx, false);
         }
 
         private void CloseWorkspace(TabPage tab)
@@ -3643,7 +3827,30 @@ namespace EncryptTools
             return string.Empty;
         }
 
-        private async Task ExecuteEncryptWorkspace(WorkspaceContext ctx)
+        private async Task RunFileOperationAsync(WorkspaceContext ctx, bool encrypt)
+        {
+            if (ctx.OperationCts != null) return;
+            using var cts = new CancellationTokenSource();
+            ctx.OperationCts = cts;
+            if (ctx.BtnStartEncrypt != null) ctx.BtnStartEncrypt.Enabled = false;
+            if (ctx.BtnStartDecrypt != null) ctx.BtnStartDecrypt.Enabled = false;
+            if (ctx.BtnStop != null) ctx.BtnStop.Enabled = true;
+            try
+            {
+                if (encrypt) await ExecuteEncryptWorkspace(ctx, cts.Token);
+                else await ExecuteDecryptWorkspace(ctx, cts.Token);
+            }
+            finally
+            {
+                ctx.OperationCts = null;
+                bool hasPwd = ctx.CbPwdFile?.SelectedIndex > 0;
+                if (ctx.BtnStartEncrypt != null) ctx.BtnStartEncrypt.Enabled = hasPwd;
+                if (ctx.BtnStartDecrypt != null) ctx.BtnStartDecrypt.Enabled = hasPwd;
+                if (ctx.BtnStop != null) ctx.BtnStop.Enabled = false;
+            }
+        }
+
+        private async Task ExecuteEncryptWorkspace(WorkspaceContext ctx, CancellationToken cancellationToken)
         {
             try
             {
@@ -3896,7 +4103,7 @@ namespace EncryptTools
                                 if (packUseGcm)
                                 {
                                     // GCM 走外部进程：用输出文件增长轮询模拟进度
-                                    bool ok = await GcmRunner.EncryptAsync(oneFile, tmpEnc, password, packProgress, m => log($"[{DateTime.Now:HH:mm:ss}] {m}"), CancellationToken.None, pwdHash).ConfigureAwait(false);
+                                    bool ok = await GcmRunner.EncryptAsync(oneFile, tmpEnc, password, packProgress, m => log($"[{DateTime.Now:HH:mm:ss}] {m}"), cancellationToken, pwdHash).ConfigureAwait(false);
                                     if (!ok) { log($"[{DateTime.Now:HH:mm:ss}] 封装EXE失败: GCM 加密失败"); continue; }
                                 }
                                 else
@@ -3911,7 +4118,7 @@ namespace EncryptTools
                                         processed += bytes;
                                         int pct = fileLen <= 0 ? 0 : Math.Min(100, (int)((double)processed / fileLen * 100));
                                         if (pct != lastPct) { lastPct = pct; packProgress.Report(pct / 100.0); }
-                                    }), CancellationToken.None, pwdHash);
+                                    }), cancellationToken, pwdHash);
                                 }
                                 log($"[{DateTime.Now:HH:mm:ss}] 已生成临时加密文件: {tmpEnc}");
                                 UpdateFileListProgress(ctx.FileListView, oneFile, 100);
@@ -4044,7 +4251,7 @@ namespace EncryptTools
                     var progress = CreateFileListProgress(ctx.FileListView, source, isDecrypt: false);
                     UpdateFileListProgress(ctx.FileListView, source, 0);
                     // 加密流程：读取源文件并上报进度 → 写入目标 → 若勾选覆盖则删除源文件；完成后将该项进度置为 100%（列表绘制为绿色）
-                    await enc.EncryptAsync(progress, CancellationToken.None);
+                    await enc.EncryptAsync(progress, cancellationToken);
                     UpdateFileListProgress(ctx.FileListView, source, 100);
                     var ext = encryptedExt;
                     bool pathAlreadyEncrypted = source.EndsWith(".enc1", StringComparison.OrdinalIgnoreCase) || source.EndsWith(".enc2", StringComparison.OrdinalIgnoreCase);
@@ -4068,6 +4275,12 @@ namespace EncryptTools
                     _statusLeft.Text = "已完成加密";
                 }
             }
+            catch (OperationCanceledException)
+            {
+                AppendLogAndScroll(ctx.LogBox, $"[{DateTime.Now:HH:mm:ss}] 加密已停止，已完成的文件保留。 ");
+                if (ctx.CenterStatusLabel != null) ctx.CenterStatusLabel.Text = "已停止";
+                _statusLeft.Text = "加密已停止。";
+            }
             catch (Exception ex)
             {
                 AppendLogAndScroll(ctx.LogBox, $"[{DateTime.Now:HH:mm:ss}] 加密失败: {ex.Message}");
@@ -4075,7 +4288,7 @@ namespace EncryptTools
             }
         }
 
-        private async Task ExecuteDecryptWorkspace(WorkspaceContext ctx)
+        private async Task ExecuteDecryptWorkspace(WorkspaceContext ctx, CancellationToken cancellationToken)
         {
             try
             {
@@ -4335,7 +4548,7 @@ namespace EncryptTools
                                             proc += bytes;
                                             int pct = inLen <= 0 ? 0 : Math.Min(100, (int)((double)proc / inLen * 100));
                                             if (pct != lastPct) { lastPct = pct; exeDecProgress.Report(pct / 100.0); }
-                                        }), CancellationToken.None, pwdHash);
+                                        }), cancellationToken, pwdHash);
                                     }
                                 }
                                 finally { try { File.Delete(tmpEnc); } catch { } }
@@ -4394,7 +4607,7 @@ namespace EncryptTools
                                         proc += bytes;
                                         int pct = inLen <= 0 ? 0 : Math.Min(100, (int)((double)proc / inLen * 100));
                                         if (pct != lastPct) { lastPct = pct; exeDecProgress.Report(pct / 100.0); }
-                                    }), CancellationToken.None, pwdHash);
+                                    }), cancellationToken, pwdHash);
                                 }
                             }
                             finally { try { File.Delete(tmpEnc); } catch { } }
@@ -4492,7 +4705,7 @@ namespace EncryptTools
                     UpdateFileListProgress(ctx.FileListView, source, 0, isDecrypt: true);
                     var decryptProgress = CreateFileListProgress(ctx.FileListView, source, isDecrypt: true);
                     // 解密流程：读取加密文件并上报进度 → 写入明文；完成后将该项进度置为 100%（列表绘制为绿色）
-                    await enc.DecryptAsync(decryptProgress, CancellationToken.None);
+                    await enc.DecryptAsync(decryptProgress, cancellationToken);
                     UpdateFileListProgress(ctx.FileListView, source, 100, isDecrypt: true);
                     var decName = DeriveDecryptedFileName(Path.GetFileName(source), encryptedExt);
                     string decPath;
@@ -4544,6 +4757,12 @@ namespace EncryptTools
                 {
                     _statusLeft.Text = "解密失败。";
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                AppendLogAndScroll(ctx.LogBox, $"[{DateTime.Now:HH:mm:ss}] 解密已停止，已完成的文件保留。 ");
+                if (ctx.CenterStatusLabel != null) ctx.CenterStatusLabel.Text = "已停止";
+                _statusLeft.Text = "解密已停止。";
             }
             catch (Exception ex)
             {

@@ -124,13 +124,8 @@ public sealed class FileWorkspaceRow : INotifyPropertyChanged
         {
             sizeText = "<文件夹>";
             typeText = "文件夹";
-            statusText = "正常";
-            try
-            {
-                if (Directory.GetFiles(full, "*.*", SearchOption.AllDirectories).Any(f => CryptoService.IsWxEncryptedFile(f)))
-                    statusText = "已加密";
-            }
-            catch { /* ignore */ }
+            // 递归检查必须由后台扫描器完成；这里会在拖放事件的 UI 线程执行，只创建轻量行。
+            statusText = "等待读取";
         }
         else if (File.Exists(full))
         {
@@ -159,6 +154,12 @@ public sealed class FileWorkspaceRow : INotifyPropertyChanged
             ProgressLabel = "-",
             ProgressPercent = -1
         };
+    }
+
+    public void UpdateDiscovery(long files, long bytes, bool completed)
+    {
+        SizeText = FormatSizeBytes(bytes);
+        StatusText = completed ? $"已读取 {files} 个文件" : $"读取中… {files} 个文件";
     }
 
     /// <summary>路径变化后刷新列表元数据（名称/大小/类型/状态）。不修改进度与红绿条，以便加密完成后保持红 100%、解密完成后保持绿 100%。</summary>
