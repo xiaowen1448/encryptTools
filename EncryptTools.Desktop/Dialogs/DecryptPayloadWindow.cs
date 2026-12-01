@@ -133,6 +133,9 @@ public sealed class DecryptPayloadWindow : Window
                 passwordFileHash,
                 ProgramLog.Write);
 
+            if (new FileInfo(tempOutput).Length == 0)
+                throw new InvalidDataException("解密结果为空，已停止释放以避免覆盖现有文件。");
+
             var outputDirectory = Path.GetDirectoryName(_exePath) ?? Environment.CurrentDirectory;
             var outputPath = GetNonConflictingPath(Path.Combine(outputDirectory, Path.GetFileName(tempOutput)));
             File.Move(tempOutput, outputPath);

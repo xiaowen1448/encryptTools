@@ -260,6 +260,8 @@ namespace EncryptTools
                     }
 
                     var outFile = GetOutputFilePath(file, encrypt: false);
+                    if (File.Exists(outFile) && !PathsEqual(file, outFile))
+                        outFile = GetNonConflictingPath(outFile);
                     Directory.CreateDirectory(Path.GetDirectoryName(outFile)!);
                     // 先解密到临时文件，只有成功才替换为最终输出，避免密码错误时生成垃圾文件
                     var tmpOutFile = outFile + ".decrypting.tmp";
@@ -354,15 +356,17 @@ namespace EncryptTools
                         continue;
                     }
 
-                    // 到这里表示解密成功：将临时文件替换为最终输出
-                    try
+                    if (new FileInfo(tmpOutFile).Length == 0)
                     {
-                        if (File.Exists(outFile)) File.Delete(outFile);
+                        _options.Log?.Invoke($"解密结果为空，已保留源文件: {file}");
+                        try { File.Delete(tmpOutFile); } catch { }
+                        continue;
                     }
-                    catch { }
+
+                    // 到这里表示解密成功：原子替换临时文件为最终输出，避免先删除源文件后移动失败。
                     try
                     {
-                        File.Move(tmpOutFile, outFile);
+                        File.Move(tmpOutFile, outFile, overwrite: true);
                     }
                     catch
                     {
@@ -382,13 +386,10 @@ namespace EncryptTools
                                 _options.Log?.Invoke($"原始文件名包含空格或特殊字符，已更正为: {restoredName}");
                             }
                             var desired = Path.Combine(targetDir, restoredName);
-                            // 如果未勾选随机文件名，直接覆盖原文件（如有重名则覆盖）
+                            if (File.Exists(desired) && !PathsEqual(desired, outFile))
+                                desired = GetNonConflictingPath(desired);
                             if (outFile != desired)
                             {
-                                if (File.Exists(desired))
-                                {
-                                    File.Delete(desired);
-                                }
                                 File.Move(outFile, desired);
                                 _options.Log?.Invoke($"已恢复原始文件名: {Path.GetFileName(desired)}");
                                 outFile = desired;
@@ -415,7 +416,11 @@ namespace EncryptTools
                     {
                         try
                         {
-                            if (File.Exists(outFile) && new FileInfo(outFile).Length > 0)
+                            if (PathsEqual(file, outFile))
+                            {
+                                _options.Log?.Invoke($"解密结果已替换源文件: {outFile}");
+                            }
+                            else if (File.Exists(outFile) && new FileInfo(outFile).Length > 0)
                             {
                                 TryDeleteSourceFileWithForce(file, isEncryptedSource: true);
                             }
@@ -433,7 +438,7 @@ namespace EncryptTools
                     {
                         try
                         {
-                            if (File.Exists(outFile) && new FileInfo(outFile).Length > 0 && File.Exists(file))
+                            if (!PathsEqual(file, outFile) && File.Exists(outFile) && new FileInfo(outFile).Length > 0 && File.Exists(file))
                             {
                                 TryDeleteSourceFileWithForce(file, isEncryptedSource: true);
                             }
@@ -642,6 +647,30 @@ namespace EncryptTools
                 return Guid.NewGuid().ToString();  // xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
             }
             return GenerateHexName(length);
+        }
+
+        private static bool PathsEqual(string first, string second)
+        {
+            var comparison = OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            return string.Equals(Path.GetFullPath(first), Path.GetFullPath(second), comparison);
+        }
+
+        private static string GetNonConflictingPath(string path)
+        {
+            if (!File.Exists(path))
+                return path;
+            var directory = Path.GetDirectoryName(path)!;
+            var stem = Path.GetFileNameWithoutExtension(path);
+            var extension = Path.GetExtension(path);
+            for (var index = 1; index < int.MaxValue; index++)
+            {
+                var candidate = Path.Combine(directory, $"{stem} ({index}){extension}");
+                if (!File.Exists(candidate))
+                    return candidate;
+            }
+            return Path.Combine(directory, Guid.NewGuid().ToString("N") + extension);
         }
 
         private static string SanitizeFileName(string name)
