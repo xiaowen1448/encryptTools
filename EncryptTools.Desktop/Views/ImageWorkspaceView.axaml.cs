@@ -41,6 +41,7 @@ public partial class ImageWorkspaceView : UserControl
     private readonly TextBox _log;
     private readonly List<string> _imagePaths = new();
     private readonly ConcurrentQueue<string> _pendingUiLogs = new();
+    private readonly DispatcherTimer _logTimer;
     private int _logFlushScheduled;
     private const int MaxUiLogLength = 300_000;
     private bool _lastActionWasDecrypt;
@@ -70,6 +71,8 @@ public partial class ImageWorkspaceView : UserControl
     {
         InitializeComponent();
         _log = WorkspaceLogBox;
+        _logTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _logTimer.Tick += (_, _) => FlushUiLogs();
         Loaded += (_, _) =>
         {
             DragDropCompat.EnableAllowDropRecursive(this);
@@ -154,8 +157,14 @@ public partial class ImageWorkspaceView : UserControl
     /// <summary>
     /// 拖入/粘贴：文件仅支持图片扩展名，导入并打开预览；文件夹则扫描顶层文件，仅加入图片。详细日志写入底部日志区。
     /// </summary>
-    public void ApplyDroppedPaths(IReadOnlyList<string> paths, PathImportKind kind = PathImportKind.Paste)
+    public async void ApplyDroppedPaths(IReadOnlyList<string> paths, PathImportKind kind = PathImportKind.Paste)
     {
+        if (!await ImportGuard.ConfirmIfLargeAsync(this, paths))
+        {
+            AppendLog("已取消大批量导入。");
+            return;
+        }
+
         var tag = LogPrefix(kind);
         AppendLog($"{tag} 开始处理，共 {paths.Count} 条路径项。");
 
@@ -687,12 +696,14 @@ public partial class ImageWorkspaceView : UserControl
                 }
             }
         });
+        var paths = new List<string>();
         foreach (var f in files)
         {
             var p = DragDropPaths.TryGetPathFromStorageItem(f) ?? f.TryGetLocalPath();
             if (!string.IsNullOrEmpty(p))
-                TryAddImagePath(p);
+                paths.Add(p);
         }
+        ApplyDroppedPaths(paths, PathImportKind.Paste);
     }
 
     private async Task ImportIconsAsync()
@@ -1079,7 +1090,7 @@ public partial class ImageWorkspaceView : UserControl
         ProgramLog.Write(line);
         _pendingUiLogs.Enqueue($"[{DateTime.Now:HH:mm:ss}] {line}");
         if (Interlocked.Exchange(ref _logFlushScheduled, 1) == 0)
-            Dispatcher.UIThread.Post(FlushUiLogs);
+            Dispatcher.UIThread.Post(() => _logTimer.Start());
     }
 
     private void FlushUiLogs()
@@ -1107,8 +1118,10 @@ public partial class ImageWorkspaceView : UserControl
         finally
         {
             Interlocked.Exchange(ref _logFlushScheduled, 0);
-            if (!_pendingUiLogs.IsEmpty && Interlocked.Exchange(ref _logFlushScheduled, 1) == 0)
-                Dispatcher.UIThread.Post(FlushUiLogs);
+            if (_pendingUiLogs.IsEmpty)
+                _logTimer.Stop();
+            else if (Interlocked.Exchange(ref _logFlushScheduled, 1) == 0)
+                _logTimer.Start();
         }
     }
 }

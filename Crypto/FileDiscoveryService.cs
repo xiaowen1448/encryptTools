@@ -22,7 +22,7 @@ namespace EncryptTools
     /// </summary>
     public static class FileDiscoveryService
     {
-        private const int ProgressIntervalMilliseconds = 100;
+        private const int ProgressIntervalMilliseconds = 250;
 
         public static Task<IReadOnlyList<string>> DiscoverAsync(
             string path,

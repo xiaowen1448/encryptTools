@@ -29,6 +29,7 @@ public partial class FileWorkspaceView : UserControl
     private readonly ObservableCollection<FileWorkspaceRow> _rows = new();
     private readonly HashSet<string> _rowPaths = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentQueue<string> _pendingUiLogs = new();
+    private readonly DispatcherTimer _logTimer;
     private int _logFlushScheduled;
     private const int MaxUiLogLength = 300_000;
     private CancellationTokenSource? _cts;
@@ -46,6 +47,8 @@ public partial class FileWorkspaceView : UserControl
         InitializeComponent();
         _log = WorkspaceLogBox;
         _setStatus = setStatus;
+        _logTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _logTimer.Tick += (_, _) => FlushUiLogs();
         FilePathsGrid.ItemsSource = _rows;
         Loaded += (_, _) => DragDropCompat.EnableAllowDropRecursive(this);
         _rows.CollectionChanged += OnRowsCollectionChanged;
@@ -81,7 +84,6 @@ public partial class FileWorkspaceView : UserControl
         BtnDecrypt.Click += async (_, _) => await RunDecryptAsync();
         BtnCancel.Click += (_, _) =>
         {
-            BtnCancel.IsEnabled = false;
             SetStatusSafe("正在停止…");
             WriteLog("正在停止当前任务…");
             CancelRun();
@@ -120,6 +122,12 @@ public partial class FileWorkspaceView : UserControl
     /// </summary>
     public async void ApplyDroppedPaths(IReadOnlyList<string> paths, PathImportKind kind = PathImportKind.Paste)
     {
+        if (!await ImportGuard.ConfirmIfLargeAsync(this, paths))
+        {
+            AppendLog("已取消大批量导入。");
+            return;
+        }
+
         var tag = LogPrefix(kind);
         AppendLog($"{tag} 开始处理，共 {paths.Count} 条路径项。");
         var verboseLog = paths.Count <= 100;
@@ -260,7 +268,6 @@ public partial class FileWorkspaceView : UserControl
     {
         RunUi(() =>
         {
-            DragDropCompat.EnableAllowDropRecursive(FilePathsGrid);
             UpdateListSummary();
         });
     }
@@ -310,12 +317,14 @@ public partial class FileWorkspaceView : UserControl
             Title = "选择文件",
             AllowMultiple = true
         });
+        var paths = new List<string>();
         foreach (var f in files)
         {
             var p = DragDropPaths.TryGetPathFromStorageItem(f) ?? f.TryGetLocalPath();
             if (!string.IsNullOrEmpty(p))
-                AddPathDistinct(p);
+                paths.Add(p);
         }
+        ApplyDroppedPaths(paths, PathImportKind.Paste);
     }
 
     private async Task AddFolderAsync()
@@ -472,7 +481,9 @@ public partial class FileWorkspaceView : UserControl
     private async Task RunEncryptAsync()
     {
         CancelRun();
-        _cts = new CancellationTokenSource();
+        var cts = new CancellationTokenSource();
+        _cts = cts;
+        var token = cts.Token;
         RunUi(() =>
         {
             BtnEncrypt.IsEnabled = BtnDecrypt.IsEnabled = false;
@@ -518,7 +529,7 @@ public partial class FileWorkspaceView : UserControl
             SetStatusSafe("执行加密中…");
             foreach (var source in paths)
             {
-                _cts.Token.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
                 if (!File.Exists(source) && !Directory.Exists(source)) continue;
                 bool isDir = Directory.Exists(source);
                 string outDir = inPlace
@@ -547,7 +558,7 @@ public partial class FileWorkspaceView : UserControl
                 var enc = new FileEncryptor(options);
                 RunUi(() => UpdateRowProgress(source, 0, decryptMode: false));
                 var rowProgress = new RowProgress(this, source, decrypt: false);
-                await Task.Run(() => enc.EncryptAsync(rowProgress, _cts.Token));
+                await Task.Run(() => enc.EncryptAsync(rowProgress, token));
                 RunUi(() => UpdateRowProgress(source, 100, decryptMode: false));
                 if (!isDir)
                 {
@@ -570,6 +581,9 @@ public partial class FileWorkspaceView : UserControl
         }
         finally
         {
+            if (ReferenceEquals(_cts, cts))
+                _cts = null;
+            cts.Dispose();
             RunUi(() =>
             {
                 BtnEncrypt.IsEnabled = BtnDecrypt.IsEnabled = true;
@@ -581,7 +595,9 @@ public partial class FileWorkspaceView : UserControl
     private async Task RunDecryptAsync()
     {
         CancelRun();
-        _cts = new CancellationTokenSource();
+        var cts = new CancellationTokenSource();
+        _cts = cts;
+        var token = cts.Token;
         RunUi(() =>
         {
             BtnEncrypt.IsEnabled = BtnDecrypt.IsEnabled = false;
@@ -617,7 +633,7 @@ public partial class FileWorkspaceView : UserControl
                 }
                 foreach (var source in paths)
                 {
-                    _cts.Token.ThrowIfCancellationRequested();
+                    token.ThrowIfCancellationRequested();
                     if (!File.Exists(source) && !Directory.Exists(source)) continue;
                     bool isDir = Directory.Exists(source);
                     string outDir = isDir ? source : Path.GetDirectoryName(source)!;
@@ -641,7 +657,7 @@ public partial class FileWorkspaceView : UserControl
                     var dec = new FileEncryptor(options);
                     RunUi(() => UpdateRowProgress(source, 0, decryptMode: true));
                     var rowProgress = new RowProgress(this, source, decrypt: true);
-                    await Task.Run(() => dec.DecryptAsync(rowProgress, _cts.Token));
+                    await Task.Run(() => dec.DecryptAsync(rowProgress, token));
                     RunUi(() => UpdateRowProgress(source, 100, decryptMode: true));
                     if (!isDir)
                     {
@@ -682,7 +698,7 @@ public partial class FileWorkspaceView : UserControl
                 IProgress<double> bulkProgress = row != null
                     ? new RowProgress(this, source, decrypt: true)
                     : new Progress<double>(_ => { });
-                await Task.Run(() => new FileEncryptor(options).DecryptAsync(bulkProgress, _cts.Token));
+                await Task.Run(() => new FileEncryptor(options).DecryptAsync(bulkProgress, token));
                 if (row != null)
                     RunUi(() => UpdateRowProgress(source, 100, decryptMode: true));
             }
@@ -701,6 +717,9 @@ public partial class FileWorkspaceView : UserControl
         }
         finally
         {
+            if (ReferenceEquals(_cts, cts))
+                _cts = null;
+            cts.Dispose();
             RunUi(() =>
             {
                 BtnEncrypt.IsEnabled = BtnDecrypt.IsEnabled = true;
@@ -712,8 +731,6 @@ public partial class FileWorkspaceView : UserControl
     private void CancelRun()
     {
         try { _cts?.Cancel(); } catch { }
-        try { _cts?.Dispose(); } catch { }
-        _cts = null;
     }
 
     private void WriteLog(string m)
@@ -725,7 +742,7 @@ public partial class FileWorkspaceView : UserControl
             return;
         _pendingUiLogs.Enqueue(line);
         if (Interlocked.Exchange(ref _logFlushScheduled, 1) == 0)
-            Dispatcher.UIThread.Post(FlushUiLogs);
+            Dispatcher.UIThread.Post(() => _logTimer.Start());
     }
 
     private void FlushUiLogs()
@@ -753,8 +770,10 @@ public partial class FileWorkspaceView : UserControl
         finally
         {
             Interlocked.Exchange(ref _logFlushScheduled, 0);
-            if (!_pendingUiLogs.IsEmpty && Interlocked.Exchange(ref _logFlushScheduled, 1) == 0)
-                Dispatcher.UIThread.Post(FlushUiLogs);
+            if (_pendingUiLogs.IsEmpty)
+                _logTimer.Stop();
+            else if (Interlocked.Exchange(ref _logFlushScheduled, 1) == 0)
+                _logTimer.Start();
         }
     }
 }

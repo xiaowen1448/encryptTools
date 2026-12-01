@@ -179,6 +179,10 @@ namespace EncryptTools
                         _options.Log?.Invoke($"无权限访问，跳过: {file} - {uaEx.Message}");
                         continue;
                     }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
                     catch (Exception ex)
                     {
                         _options.Log?.Invoke($"加密失败，跳过: {file} - {ex.Message}");
@@ -326,6 +330,10 @@ namespace EncryptTools
                     {
                         _options.Log?.Invoke($"无权限访问，跳过: {file} - {uaEx.Message}");
                         continue;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
                     }
                     catch (Exception ex)
                     {
