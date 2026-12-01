@@ -7,9 +7,9 @@
         <views:IconFileNameToImageSourceConverter x:Key="IconFileNameToImageSourceConverter" />
     </UserControl.Resources>
 
-    <Grid Name="WorkspaceRoot" RowDefinitions="Auto,5,*,5,120" Margin="0" VerticalAlignment="Stretch" MinHeight="360">
+    <Grid Name="WorkspaceRoot" RowDefinitions="Auto,5,*,5,120" Margin="0" VerticalAlignment="Stretch" MinHeight="440">
         <Border Width="{Binding #WorkspaceRoot.Bounds.Width}" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1"
-                CornerRadius="8" Padding="10">
+                CornerRadius="8" Padding="10" MinHeight="96">
             <Grid RowDefinitions="Auto,Auto,Auto,Auto">
                 <Grid ColumnDefinitions="Auto,Auto,Auto,Auto">
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" Margin="0,0,12,0">
@@ -128,7 +128,7 @@
                       Background="#E2E8F0" HorizontalAlignment="Stretch" />
 
         <Border Grid.Row="4" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1"
-                CornerRadius="8" Padding="8">
+                CornerRadius="8" Padding="8" MinHeight="100">
             <DockPanel LastChildFill="True">
                 <Grid DockPanel.Dock="Top" Height="24" ColumnDefinitions="*,Auto" Margin="8,0,8,4">
                     <TextBlock Text="运行日志" FontSize="11" FontWeight="SemiBold"
