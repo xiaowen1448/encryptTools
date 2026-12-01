@@ -33,8 +33,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "startmenuicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
 
 [Files]
-Source: "..\..\publish\windows\encryptTools.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\publish\windows\EncryptTools.GcmCli.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\publish\windows\.installer-stage\encryptTools.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\publish\windows\.installer-stage\EncryptTools.GcmCli.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: startmenuicon

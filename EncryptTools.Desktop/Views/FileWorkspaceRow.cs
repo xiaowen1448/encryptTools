@@ -135,7 +135,9 @@ public sealed class FileWorkspaceRow : INotifyPropertyChanged
             sizeText = FormatSizeBytes(len);
             var ext = Path.GetExtension(full);
             typeText = string.IsNullOrEmpty(ext) ? "—" : ext.TrimStart('.').ToUpperInvariant();
-            statusText = CryptoService.IsWxEncryptedFile(full) ? "已加密" : "正常";
+            statusText = CryptoService.IsWxEncryptedFile(full)
+                ? "已加密"
+                : EncryptTools.WindowsExePayload.HasPayload(full) ? "已加密(EXE)" : "正常";
         }
         else
         {

@@ -2,7 +2,6 @@ using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
-using EncryptTools.Desktop.Crypto;
 using EncryptTools.Desktop.Logging;
 using EncryptTools.Desktop.Dialogs;
 

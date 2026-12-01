@@ -12,6 +12,7 @@ set "GCM_DIR=%OUT_DIR%"
 set "DESKTOP_PROJ=%CD%\EncryptTools.Desktop\EncryptTools.Desktop.csproj"
 set "GCM_PROJ=%CD%\EncryptTools.GcmCli\EncryptTools.GcmCli.csproj"
 set "ZIP_TMP=%TEMP%\encryptTools_%RANDOM%_%RANDOM%.zip"
+set "INSTALLER_STAGE=%OUT_DIR%\.installer-stage"
 set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
 
 if exist "%OUT_DIR%" rmdir /s /q "%OUT_DIR%"
@@ -59,8 +60,13 @@ if errorlevel 1 goto :fail
 if exist "%ISCC%" (
   echo.
   echo [encryptTools] Building Windows installer...
+  if exist "%INSTALLER_STAGE%" rmdir /s /q "%INSTALLER_STAGE%"
+  mkdir "%INSTALLER_STAGE%"
+  copy /y "%OUT_DIR%\encryptTools.exe" "%INSTALLER_STAGE%\encryptTools.exe" >nul
+  copy /y "%OUT_DIR%\EncryptTools.GcmCli.exe" "%INSTALLER_STAGE%\EncryptTools.GcmCli.exe" >nul
   "%ISCC%" "%CD%\installer\windows\encryptTools.iss"
   if errorlevel 1 goto :fail
+  rmdir /s /q "%INSTALLER_STAGE%"
 ) else (
   echo [encryptTools] Inno Setup not found; Windows installer skipped.
 )

@@ -18,6 +18,7 @@
     <Compile Include="..\Crypto\CryptoService.cs" Link="Crypto\CryptoService.cs" />
     <Compile Include="..\Crypto\FileEncryptor.cs" Link="Crypto\FileEncryptor.cs" />
     <Compile Include="..\Crypto\FileDiscoveryService.cs" Link="Crypto\FileDiscoveryService.cs" />
+    <Compile Include="..\Crypto\WindowsExePayload.cs" Link="Crypto\WindowsExePayload.cs" />
     <Compile Include="..\Crypto\GcmRunner.cs" Link="Crypto\GcmRunner.cs" />
     <Compile Include="..\Crypto\WindowsFileLockKiller.cs" Link="Crypto\WindowsFileLockKiller.cs" />
     <Compile Include="..\RuntimeHelper.cs" Link="RuntimeHelper.cs" />

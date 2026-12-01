@@ -68,6 +68,7 @@ build.cmd
 - `publish\windows\encryptTools-setup.exe`
 
 安装器默认安装到 `%LOCALAPPDATA%\Programs\encryptTools`，创建开始菜单快捷方式，可选桌面快捷方式。
+`encryptTools-setup.exe` 是独立自解压安装包，可单独分发，不依赖 `encryptTools.zip`；ZIP 仅作为便携版压缩包。
 
 ### Ubuntu / Linux
 

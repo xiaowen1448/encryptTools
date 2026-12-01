@@ -119,7 +119,7 @@ public sealed class DecryptPayloadWindow : Window
             var password = PasswordFileService.LoadPassword(passwordFilePath);
             var passwordFileHash = PasswordFileService.ComputeFingerprint(passwordFilePath);
             var tempEncrypted = Path.Combine(tempDirectory, "payload.enc");
-            WindowsExePayload.ExtractPayload(_exePath, tempEncrypted, out _, CancellationToken.None);
+            EncryptTools.WindowsExePayload.ExtractPayload(_exePath, tempEncrypted, out _, CancellationToken.None);
 
             var (_, originalFileName) = CryptoService.PeekEncryptedFileInfo(tempEncrypted);
             var tempOutput = Path.Combine(tempDirectory, SanitizeFileName(originalFileName) ?? "output.bin");

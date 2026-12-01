@@ -4,7 +4,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 
-namespace EncryptTools.Desktop.Crypto;
+namespace EncryptTools;
 
 internal static class WindowsExePayload
 {

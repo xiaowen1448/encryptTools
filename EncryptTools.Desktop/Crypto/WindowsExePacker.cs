@@ -40,7 +40,7 @@ internal static class WindowsExePacker
                 log);
 
             cancellationToken.ThrowIfCancellationRequested();
-            WindowsExePayload.WritePackedExe(
+            EncryptTools.WindowsExePayload.WritePackedExe(
                 templateExePath,
                 outputExePath,
                 tempEncrypted,

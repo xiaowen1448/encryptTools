@@ -763,6 +763,7 @@ public partial class FileWorkspaceView : UserControl
             var encryptedExt = GetSelectedEncryptedExtension(algorithm);
 
             SetStatusSafe("执行解密中…");
+            var totalDecrypted = 0;
 
             if (inPlace)
             {
@@ -800,12 +801,20 @@ public partial class FileWorkspaceView : UserControl
                     RunUi(() => UpdateRowProgress(source, 0, decryptMode: true));
                     var rowProgress = new RowProgress(this, source, decrypt: true);
                     await Task.Run(() => dec.DecryptAsync(rowProgress, token));
-                    RunUi(() => UpdateRowProgress(source, 100, decryptMode: true));
-                    if (!isDir)
+                    totalDecrypted += dec.LastDecryptedFileCount;
+                    if (dec.LastDecryptedFileCount > 0)
                     {
-                        var decPath = dec.GetExpectedOutputPath(source, encrypt: false);
-                        if (File.Exists(decPath))
-                            ReplacePathInList(source, decPath);
+                        RunUi(() => UpdateRowProgress(source, 100, decryptMode: true));
+                        if (!isDir)
+                        {
+                            var decPath = dec.GetExpectedOutputPath(source, encrypt: false);
+                            if (File.Exists(decPath))
+                                ReplacePathInList(source, decPath);
+                        }
+                    }
+                    else
+                    {
+                        ResetRowProgress(source);
                     }
                 }
             }
@@ -840,13 +849,28 @@ public partial class FileWorkspaceView : UserControl
                 IProgress<double> bulkProgress = row != null
                     ? new RowProgress(this, source, decrypt: true)
                     : new Progress<double>(_ => { });
-                await Task.Run(() => new FileEncryptor(options).DecryptAsync(bulkProgress, token));
+                var dec = new FileEncryptor(options);
+                await Task.Run(() => dec.DecryptAsync(bulkProgress, token));
+                totalDecrypted += dec.LastDecryptedFileCount;
                 if (row != null)
-                    RunUi(() => UpdateRowProgress(source, 100, decryptMode: true));
+                {
+                    if (dec.LastDecryptedFileCount > 0)
+                        RunUi(() => UpdateRowProgress(source, 100, decryptMode: true));
+                    else
+                        ResetRowProgress(source);
+                }
             }
 
-            WriteLog("解密完成。");
-            SetStatusSafe("解密完成。");
+            if (totalDecrypted > 0)
+            {
+                WriteLog("解密完成。");
+                SetStatusSafe("解密完成。");
+            }
+            else
+            {
+                WriteLog("未发现可解密的加密文件或加密 EXE 载荷。");
+                SetStatusSafe("未发现可解密文件");
+            }
         }
         catch (OperationCanceledException)
         {
@@ -873,6 +897,16 @@ public partial class FileWorkspaceView : UserControl
     private void CancelRun()
     {
         try { _cts?.Cancel(); } catch { }
+    }
+
+    private void ResetRowProgress(string source)
+    {
+        var row = FindRow(source);
+        if (row == null)
+            return;
+        row.ProgressPercent = -1;
+        row.ProgressLabel = "-";
+        row.StatusText = "未发现加密文件";
     }
 
     private void WriteLog(string m)

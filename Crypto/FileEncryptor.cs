@@ -70,6 +70,8 @@ namespace EncryptTools
             _crypto = new CryptoService();
         }
 
+        public int LastDecryptedFileCount { get; private set; }
+
         /// <summary>与内部加密/解密输出路径一致，供 UI 在完成后刷新文件列表。</summary>
         public string GetExpectedOutputPath(string sourceFile, bool encrypt) => GetOutputFilePath(sourceFile, encrypt);
 
@@ -213,9 +215,10 @@ namespace EncryptTools
         public async Task DecryptAsync(IProgress<double> progress, CancellationToken ct)
         {
             _finalDecryptOutByEncryptedSourceKey.Clear();
+            LastDecryptedFileCount = 0;
             var files = (await FileDiscoveryService.DiscoverAsync(
                     _options.SourcePath, _options.Recursive, _options.DiscoveryProgress, ct).ConfigureAwait(false))
-                .Where(f => CryptoService.IsWxEncryptedFile(f))
+                .Where(IsDecryptableFile)
                 .ToList();
 
             long totalBytes = files.Sum(f => new FileInfo(f).Length);
@@ -224,16 +227,26 @@ namespace EncryptTools
 
             long totalFiles = files.Count;
             long processedFiles = 0;
+            var decryptedFiles = 0;
             try { _options.FileProgress?.Invoke(0, totalFiles); } catch { }
 
             foreach (var file in files)
             {
+                string? payloadTemp = null;
                 try
                 {
                     ct.ThrowIfCancellationRequested();
+                    var decryptInput = file;
+                    if (IsExecutablePayload(file))
+                    {
+                        payloadTemp = Path.Combine(Path.GetTempPath(), "encryptTools_payload_" + Guid.NewGuid().ToString("N") + ".enc");
+                        WindowsExePayload.ExtractPayload(file, payloadTemp, out _, ct);
+                        decryptInput = payloadTemp;
+                        _options.Log?.Invoke($"识别到加密 EXE 载荷: {file}");
+                    }
                     try
                     {
-                        CryptoService.PeekEncryptedFileInfo(file);
+                        CryptoService.PeekEncryptedFileInfo(decryptInput);
                     }
                     catch (InvalidDataException)
                     {
@@ -261,7 +274,7 @@ namespace EncryptTools
                         CryptoAlgorithm peekAlg = CryptoAlgorithm.AesCbc;
                         try
                         {
-                            var (alg, origName) = CryptoService.PeekEncryptedFileInfo(file);
+                            var (alg, origName) = CryptoService.PeekEncryptedFileInfo(decryptInput);
                             peekAlg = alg;
                             peekedOriginalName = origName;
                         }
@@ -269,9 +282,9 @@ namespace EncryptTools
 
                         if (peekAlg == CryptoAlgorithm.AesGcm && !RuntimeHelper.IsNet8OrHigher && RuntimeHelper.IsNet8InstalledOnMachine)
                         {
-                            long decFileLen = new FileInfo(file).Length;
+                            long decFileLen = new FileInfo(decryptInput).Length;
                             IProgress<double> gcmDecProgress = progress == null ? null : new GcmToOverallProgress(progress, () => processed, totalBytes, decFileLen);
-                            bool ok = await GcmRunner.DecryptAsync(file, tmpOutFile, _options.Password, gcmDecProgress, _options.Log, ct).ConfigureAwait(false);
+                            bool ok = await GcmRunner.DecryptAsync(decryptInput, tmpOutFile, _options.Password, gcmDecProgress, _options.Log, ct).ConfigureAwait(false);
                             if (ok)
                             {
                                 result = new CryptoService.DecryptResult { OriginalFileName = peekedOriginalName };
@@ -294,7 +307,7 @@ namespace EncryptTools
                         if (!usedGcmRunner)
                         {
                             int lastPct = -1;
-                            result = await _crypto.DecryptFileAsync(file, tmpOutFile, _options.Password, new Progress<long>(bytes =>
+                            result = await _crypto.DecryptFileAsync(decryptInput, tmpOutFile, _options.Password, new Progress<long>(bytes =>
                             {
                                 processed += bytes;
                                 int pct = totalBytes == 0 ? 0 : Math.Min(100, (int)((double)processed / totalBytes * 100));
@@ -307,7 +320,7 @@ namespace EncryptTools
                         if (TryForceUnlockFile(file, ioEx))
                         {
                             int lastPctRetry = -1;
-                            result = await _crypto.DecryptFileAsync(file, tmpOutFile, _options.Password, new Progress<long>(bytes =>
+                            result = await _crypto.DecryptFileAsync(decryptInput, tmpOutFile, _options.Password, new Progress<long>(bytes =>
                             {
                                 processed += bytes;
                                 int pct = totalBytes == 0 ? 0 : Math.Min(100, (int)((double)processed / totalBytes * 100));
@@ -393,6 +406,8 @@ namespace EncryptTools
                         _finalDecryptOutByEncryptedSourceKey[NormalizeSourceKey(file)] = Path.GetFullPath(outFile);
                     }
                     catch { /* ignore */ }
+                    decryptedFiles++;
+                    LastDecryptedFileCount = decryptedFiles;
 
                     if (_options.InPlace)
                     {
@@ -429,11 +444,17 @@ namespace EncryptTools
                 }
                 finally
                 {
+                    if (payloadTemp != null)
+                    {
+                        try { if (File.Exists(payloadTemp)) File.Delete(payloadTemp); } catch { }
+                    }
                     try { Interlocked.Increment(ref processedFiles); } catch { }
                     try { _options.FileProgress?.Invoke(processedFiles, totalFiles); } catch { }
                 }
             }
-            _options.Log?.Invoke($"解密任务结束: 已处理 {processedFiles}/{totalFiles} 个文件");
+            _options.Log?.Invoke($"解密任务结束: 成功 {decryptedFiles} 个，已扫描 {processedFiles}/{totalFiles} 个文件");
+            if (decryptedFiles == 0)
+                _options.Log?.Invoke("未发现可解密的加密文件或加密 EXE 载荷。");
         }
 
         [Obsolete("Use FileDiscoveryService.DiscoverAsync so directory IO does not block the UI thread.")]
@@ -661,7 +682,19 @@ namespace EncryptTools
 
         private bool IsEncryptedFile(string path)
         {
-            return CryptoService.IsWxEncryptedFile(path);
+            return IsDecryptableFile(path);
+        }
+
+        private static bool IsDecryptableFile(string path)
+        {
+            return CryptoService.IsWxEncryptedFile(path) || IsExecutablePayload(path);
+        }
+
+        private static bool IsExecutablePayload(string path)
+        {
+            return OperatingSystem.IsWindows() &&
+                   string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase) &&
+                   WindowsExePayload.HasPayload(path);
         }
 
         private static bool IsSharingViolation(Exception ex)
