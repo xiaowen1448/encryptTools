@@ -15,6 +15,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using EncryptTools;
+using EncryptTools.Desktop.Crypto;
 using EncryptTools.Desktop.Input;
 using EncryptTools.Desktop.Logging;
 using EncryptTools.Desktop.Workspace;
@@ -45,6 +46,9 @@ public partial class FileWorkspaceView : UserControl
     public FileWorkspaceView(Action<string>? setStatus = null)
     {
         InitializeComponent();
+        ChkPackExe.IsVisible = OperatingSystem.IsWindows();
+        if (!OperatingSystem.IsWindows())
+            ChkPackExe.IsChecked = false;
         _log = WorkspaceLogBox;
         _setStatus = setStatus;
         _logTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
@@ -526,6 +530,19 @@ public partial class FileWorkspaceView : UserControl
                 WriteLog($"输出目录: {commonOutputRoot}");
             }
 
+            if (ChkPackExe.IsChecked == true)
+            {
+                if (!OperatingSystem.IsWindows())
+                {
+                    WriteLog("加密为 EXE 仅支持 Windows。");
+                    return;
+                }
+                await EncryptPathsAsExeAsync(paths, password, pwdHash, algorithm, inPlace, commonOutputRoot, token);
+                WriteLog("加密完成。");
+                SetStatusSafe("加密完成。");
+                return;
+            }
+
             SetStatusSafe("执行加密中…");
             foreach (var source in paths)
             {
@@ -590,6 +607,131 @@ public partial class FileWorkspaceView : UserControl
                 BtnCancel.IsEnabled = false;
             });
         }
+    }
+
+    private async Task EncryptPathsAsExeAsync(
+        IReadOnlyList<string> paths,
+        string password,
+        byte[]? passwordFileHash,
+        CryptoAlgorithm algorithm,
+        bool inPlace,
+        string commonOutputRoot,
+        CancellationToken token)
+    {
+        var templatePath = Environment.ProcessPath ?? "";
+        if (!File.Exists(templatePath))
+            throw new InvalidOperationException("无法获取当前程序路径，不能封装 EXE。");
+
+        WriteLog("Windows EXE 封装模式：每个文件将生成独立可执行解密器。");
+        foreach (var source in paths)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!File.Exists(source) && !Directory.Exists(source))
+                continue;
+            var isDirectory = Directory.Exists(source);
+            var outputRoot = inPlace
+                ? (isDirectory ? source : Path.GetDirectoryName(source)!)
+                : commonOutputRoot;
+            var files = await FileDiscoveryService.DiscoverAsync(
+                source,
+                isDirectory && ChkRecursive.IsChecked == true,
+                CreateOperationDiscoveryProgress("加密"),
+                token);
+            if (files.Count == 0)
+            {
+                WriteLog($"没有可封装的文件: {source}");
+                continue;
+            }
+
+            long totalBytes = files.Sum(file => SafeFileLength(file));
+            long processedBytes = 0;
+            var rowProgress = new RowProgress(this, source, decrypt: false);
+            RunUi(() => UpdateRowProgress(source, 0, decryptMode: false));
+            var completedFiles = 0;
+            foreach (var file in files)
+            {
+                token.ThrowIfCancellationRequested();
+                if (string.Equals(Path.GetFullPath(file), Path.GetFullPath(templatePath),
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    WriteLog($"跳过正在运行的程序: {file}");
+                    continue;
+                }
+
+                var outputPath = GetPackedExeOutputPath(file, source, isDirectory, outputRoot,
+                    ChkRandomName.IsChecked == true);
+                if (!inPlace && File.Exists(outputPath))
+                {
+                    WriteLog($"目标已存在，跳过: {outputPath}");
+                    continue;
+                }
+
+                var fileLength = SafeFileLength(file);
+                var currentLength = fileLength;
+                var fileProgress = new Progress<double>(value =>
+                {
+                    var overall = totalBytes <= 0
+                        ? (completedFiles + value) / files.Count
+                        : (processedBytes + value * currentLength) / totalBytes;
+                    rowProgress.Report(Math.Clamp(overall, 0, 1));
+                });
+
+                WriteLog($"开始封装 EXE: {file} -> {outputPath}");
+                await WindowsExePacker.PackFileAsync(
+                    file,
+                    outputPath,
+                    templatePath,
+                    password,
+                    algorithm,
+                    CryptoService.DefaultIterations,
+                    CryptoService.DefaultKeySizeBits,
+                    passwordFileHash,
+                    fileProgress,
+                    WriteLog,
+                    token);
+
+                processedBytes += fileLength;
+                completedFiles++;
+                rowProgress.Report(totalBytes <= 0
+                    ? (double)completedFiles / files.Count
+                    : (double)processedBytes / totalBytes);
+
+                if (inPlace && !string.Equals(Path.GetFullPath(file), Path.GetFullPath(outputPath),
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    try { File.Delete(file); }
+                    catch (Exception ex) { WriteLog($"删除源文件失败: {file} - {ex.Message}"); }
+                }
+
+                if (!isDirectory)
+                    ReplacePathInList(source, outputPath);
+            }
+
+            RunUi(() => UpdateRowProgress(source, 100, decryptMode: false));
+            SetStatusSafe($"执行加密中… {Path.GetFileName(source)}");
+        }
+    }
+
+    private static string GetPackedExeOutputPath(
+        string sourceFile,
+        string sourceRoot,
+        bool sourceIsDirectory,
+        string outputRoot,
+        bool randomName)
+    {
+        if (randomName)
+            return Path.Combine(outputRoot, Guid.NewGuid().ToString("N") + ".exe");
+        if (!sourceIsDirectory)
+            return Path.Combine(outputRoot, Path.GetFileNameWithoutExtension(sourceFile) + ".exe");
+
+        var relative = Path.GetRelativePath(sourceRoot, sourceFile);
+        return Path.Combine(outputRoot, Path.ChangeExtension(relative, ".exe"));
+    }
+
+    private static long SafeFileLength(string path)
+    {
+        try { return new FileInfo(path).Length; }
+        catch { return 0; }
     }
 
     private async Task RunDecryptAsync()

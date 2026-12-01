@@ -5,6 +5,24 @@
              x:Class="EncryptTools.Desktop.Views.FileWorkspaceView"
              x:CompileBindings="False"
              VerticalAlignment="Stretch" HorizontalAlignment="Stretch">
+    <UserControl.Styles>
+        <Style Selector="dg|DataGrid">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="RowHeight" Value="30" />
+            <Setter Property="ColumnHeaderHeight" Value="38" />
+        </Style>
+        <Style Selector="dg|DataGridColumnHeader">
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Padding" Value="8,0" />
+        </Style>
+        <Style Selector="dg|DataGridCell">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="Normal" />
+        </Style>
+    </UserControl.Styles>
     <Grid Name="WorkspaceRoot" RowDefinitions="Auto,5,*,5,120" Margin="0" VerticalAlignment="Stretch" MinHeight="440">
         <Border Width="{Binding #WorkspaceRoot.Bounds.Width}" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1"
                 CornerRadius="8" Padding="10" MinHeight="96">
@@ -25,6 +43,8 @@
                         <CheckBox Name="ChkOverwrite" Content="覆盖原文件" IsChecked="True" Margin="0,0,12,0" />
                         <CheckBox Name="ChkRecursive" Content="递归子目录" IsChecked="True" Margin="0,0,12,0" />
                         <CheckBox Name="ChkRandomName" Content="随机文件名" Margin="0,0,16,0" />
+                        <CheckBox Name="ChkPackExe" Content="加密为 EXE（Windows）" Margin="0,0,16,0"
+                                  ToolTip.Tip="将每个文件封装为可运行的 EXE，解密时需使用原 .pwd 密码文件。" />
                         <Button Name="BtnAddFiles" Classes="tool-button" Content="＋ 添加文件" MinWidth="92" Margin="0,0,6,0" />
                         <Button Name="BtnAddFolder" Classes="tool-button" Content="＋ 添加文件夹" MinWidth="108" Margin="0,0,6,0" />
                         <Button Name="BtnPastePaths" Classes="tool-button" Content="粘贴路径" MinWidth="84" Margin="0,0,6,0"
@@ -66,6 +86,7 @@
                             <dg:DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate x:DataType="views:FileWorkspaceRow">
                                     <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis"
+                                               FontSize="12" FontWeight="Normal"
                                                VerticalAlignment="Center" Margin="8,2" ToolTip.Tip="{Binding FullPath}" />
                                 </DataTemplate>
                             </dg:DataGridTemplateColumn.CellTemplate>
@@ -74,7 +95,7 @@
                             <dg:DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate x:DataType="views:FileWorkspaceRow">
                                     <TextBlock Text="{Binding FullPath}" TextTrimming="CharacterEllipsis"
-                                               FontSize="11" Foreground="#64748B" VerticalAlignment="Center"
+                                               FontSize="12" FontWeight="Normal" Foreground="#64748B" VerticalAlignment="Center"
                                                Margin="8,2" ToolTip.Tip="{Binding FullPath}" />
                                 </DataTemplate>
                             </dg:DataGridTemplateColumn.CellTemplate>
@@ -82,14 +103,16 @@
                         <dg:DataGridTemplateColumn Header="大小" Width="0.8*" MinWidth="72">
                             <dg:DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate x:DataType="views:FileWorkspaceRow">
-                                    <TextBlock Text="{Binding SizeText}" VerticalAlignment="Center" Margin="8,2" />
+                                    <TextBlock Text="{Binding SizeText}" FontSize="12" FontWeight="Normal"
+                                               VerticalAlignment="Center" Margin="8,2" />
                                 </DataTemplate>
                             </dg:DataGridTemplateColumn.CellTemplate>
                         </dg:DataGridTemplateColumn>
                         <dg:DataGridTemplateColumn Header="类型" Width="0.7*" MinWidth="60">
                             <dg:DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate x:DataType="views:FileWorkspaceRow">
-                                    <TextBlock Text="{Binding TypeText}" VerticalAlignment="Center" Margin="8,2" />
+                                    <TextBlock Text="{Binding TypeText}" FontSize="12" FontWeight="Normal"
+                                               VerticalAlignment="Center" Margin="8,2" />
                                 </DataTemplate>
                             </dg:DataGridTemplateColumn.CellTemplate>
                         </dg:DataGridTemplateColumn>
@@ -97,6 +120,7 @@
                             <dg:DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate x:DataType="views:FileWorkspaceRow">
                                     <TextBlock Text="{Binding StatusText}" TextTrimming="CharacterEllipsis"
+                                               FontSize="12" FontWeight="Normal"
                                                VerticalAlignment="Center" Margin="8,2" />
                                 </DataTemplate>
                             </dg:DataGridTemplateColumn.CellTemplate>
@@ -116,9 +140,10 @@
                                                      Foreground="#059669"
                                                      IsVisible="{Binding ShowDecryptProgressBar}" />
                                         <TextBlock Text="{Binding ProgressLabel}" HorizontalAlignment="Center"
-                                                   VerticalAlignment="Center" FontSize="10"
+                                                   VerticalAlignment="Center" FontSize="11" FontWeight="Normal"
                                                    IsHitTestVisible="False" IsVisible="{Binding ShowIdleLabel}" />
-                                        <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="10"
+                                        <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   FontSize="11" FontWeight="Normal"
                                                    Text="{Binding ProgressLabel}" IsHitTestVisible="False"
                                                    IsVisible="{Binding ShowProgressBar}" />
                                     </Grid>

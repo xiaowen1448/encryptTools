@@ -23,6 +23,7 @@ public partial class WorkspaceMainWindow : Window
 {
     private readonly FileWorkspaceView _fileWorkspace;
     private ImageWorkspaceView? _imageWorkspace;
+    private LogWorkspaceView? _logWorkspace;
     private Control? _activeWorkspace;
     private bool _isDraggingTitle;
     private PixelPoint _titleDragStartScreenPosition;
@@ -40,6 +41,7 @@ public partial class WorkspaceMainWindow : Window
 
         NavFile.Click += (_, _) => ShowWorkspace("file");
         NavImage.Click += (_, _) => ShowWorkspace("image");
+        NavLog.Click += (_, _) => ShowWorkspace("log");
         Opened += OnMainWindowOpened;
         ShowWorkspace("file");
     }
@@ -62,12 +64,25 @@ public partial class WorkspaceMainWindow : Window
     {
         if (kind == "image")
             _imageWorkspace ??= new ImageWorkspaceView();
-        _activeWorkspace = kind == "image" ? _imageWorkspace : _fileWorkspace;
+        if (kind == "log")
+            _logWorkspace ??= new LogWorkspaceView();
+        _activeWorkspace = kind switch
+        {
+            "image" => _imageWorkspace,
+            "log" => _logWorkspace,
+            _ => _fileWorkspace
+        };
         MainContent.Content = _activeWorkspace;
         NavFile.Classes.Set("active", kind == "file");
         NavImage.Classes.Set("active", kind == "image");
+        NavLog.Classes.Set("active", kind == "log");
         DragDropCompat.EnableAllowDropRecursive(_activeWorkspace);
-        SetStatus(kind == "image" ? "图片加密工作区" : "文件加密工作区");
+        SetStatus(kind switch
+        {
+            "image" => "图片加密工作区",
+            "log" => "加密解密日志",
+            _ => "文件加密工作区"
+        });
     }
 
     private void SetStatus(string text)
@@ -194,17 +209,9 @@ public partial class WorkspaceMainWindow : Window
             RefreshPasswordCombos();
     }
 
-    private async void OnMenuImportPwd(object? sender, RoutedEventArgs e)
+    private async void OnMenuManagePwd(object? sender, RoutedEventArgs e)
     {
-        var dialog = new ImportPasswordWindow();
-        await dialog.ShowDialog(this);
-        if (dialog.Imported)
-            RefreshPasswordCombos();
-    }
-
-    private async void OnMenuEditPwd(object? sender, RoutedEventArgs e)
-    {
-        var dialog = new EditPasswordWindow();
+        var dialog = new ManagePasswordWindow();
         await dialog.ShowDialog(this);
         if (dialog.Saved)
             RefreshPasswordCombos();

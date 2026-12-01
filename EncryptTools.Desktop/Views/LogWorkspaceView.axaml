@@ -1,0 +1,80 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:dg="clr-namespace:Avalonia.Controls;assembly=Avalonia.Controls.DataGrid"
+             x:Class="EncryptTools.Desktop.Views.LogWorkspaceView"
+             x:CompileBindings="False"
+             VerticalAlignment="Stretch" HorizontalAlignment="Stretch">
+    <UserControl.Styles>
+        <Style Selector="dg|DataGrid">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="RowHeight" Value="28" />
+        </Style>
+        <Style Selector="dg|DataGridColumnHeader">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+    </UserControl.Styles>
+
+    <Grid RowDefinitions="Auto,5,*" MinHeight="440">
+        <Border Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1"
+                CornerRadius="8" Padding="10">
+            <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
+                <TextBlock Text="日期" VerticalAlignment="Center" Foreground="#64748B" />
+                <ComboBox Name="CbDate" Grid.Column="1" MinWidth="150" />
+                <TextBlock Grid.Column="2" Text="类型" VerticalAlignment="Center" Foreground="#64748B" />
+                <ComboBox Name="CbType" Grid.Column="3" MinWidth="110" />
+                <TextBox Name="TxtKeyword" Grid.Column="4" Watermark="搜索日志内容…" Margin="8,0" />
+                <Button Name="BtnRefresh" Grid.Column="5" Content="刷新" MinWidth="76" />
+                <Button Name="BtnOpenFolder" Grid.Column="6" Content="打开日志目录" MinWidth="116" />
+            </Grid>
+        </Border>
+
+        <Border Grid.Row="2" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1"
+                CornerRadius="8" Padding="6">
+            <Grid RowDefinitions="Auto,*">
+                <TextBlock Name="LblSummary" Margin="8,2,8,8" FontSize="11" Foreground="#64748B"
+                           Text="暂无日志" TextTrimming="CharacterEllipsis" />
+                <dg:DataGrid Name="LogGrid"
+                             Grid.Row="1"
+                             AutoGenerateColumns="False"
+                             CanUserResizeColumns="True"
+                             CanUserSortColumns="False"
+                             GridLinesVisibility="Horizontal"
+                             HeadersVisibility="Column"
+                             IsReadOnly="True"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             HorizontalScrollBarVisibility="Auto"
+                             VerticalScrollBarVisibility="Auto">
+                    <dg:DataGrid.Columns>
+                        <dg:DataGridTemplateColumn Header="时间" Width="180" MinWidth="160">
+                            <dg:DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding TimestampText}" FontSize="12"
+                                               VerticalAlignment="Center" Margin="8,2" />
+                                </DataTemplate>
+                            </dg:DataGridTemplateColumn.CellTemplate>
+                        </dg:DataGridTemplateColumn>
+                        <dg:DataGridTemplateColumn Header="类型" Width="80" MinWidth="70">
+                            <dg:DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Category}" FontSize="12"
+                                               VerticalAlignment="Center" Margin="8,2" />
+                                </DataTemplate>
+                            </dg:DataGridTemplateColumn.CellTemplate>
+                        </dg:DataGridTemplateColumn>
+                        <dg:DataGridTemplateColumn Header="内容" Width="*" MinWidth="300">
+                            <dg:DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Message}" FontSize="12" TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" Margin="8,2" ToolTip.Tip="{Binding Message}" />
+                                </DataTemplate>
+                            </dg:DataGridTemplateColumn.CellTemplate>
+                        </dg:DataGridTemplateColumn>
+                    </dg:DataGrid.Columns>
+                </dg:DataGrid>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

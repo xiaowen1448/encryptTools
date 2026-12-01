@@ -92,12 +92,12 @@
                                    Foreground="#94A3B8" Margin="14,0,0,8" />
                         <Button Name="NavFile" Classes="nav-item" Content="文件加密" />
                         <Button Name="NavImage" Classes="nav-item" Content="图片加密" />
+                        <Button Name="NavLog" Classes="nav-item" Content="日志查看" />
 
                         <TextBlock Text="密码文件" FontSize="11" FontWeight="SemiBold"
                                    Foreground="#94A3B8" Margin="14,22,0,8" />
                         <Button Name="NavNewPwd" Classes="nav-item" Content="新建密码文件" Click="OnMenuNewPwd" />
-                        <Button Name="NavImportPwd" Classes="nav-item" Content="导入密码文件" Click="OnMenuImportPwd" />
-                        <Button Name="NavEditPwd" Classes="nav-item" Content="编辑密码文件" Click="OnMenuEditPwd" />
+                        <Button Name="NavManagePwd" Classes="nav-item" Content="管理密码文件" Click="OnMenuManagePwd" />
                     </StackPanel>
                 </DockPanel>
             </Border>

@@ -100,15 +100,19 @@ namespace EncryptTools.PasswordFile
         }
 
         /// <summary>
-        /// 系统派生密码：至少 20 位，基于机器名+用户名+固定盐的简单派生（仅用于“系统派生”选项，非加密强度）。
+        /// 系统随机派生密码：结合机器信息与加密随机数，每次调用都会生成不同的高强度密码。
         /// </summary>
         public static string GenerateSystemDerivedPassword()
         {
-            var raw = Environment.MachineName + "|" + Environment.UserName + "|encryptTools.pwd.salt";
+            var random = new byte[32];
+            EncryptTools.Compat.RngFill(random);
+            var raw = Environment.MachineName + "|" + Environment.UserName + "|" + Convert.ToBase64String(random);
             var bytes = Encoding.UTF8.GetBytes(raw);
             var hash = EncryptTools.Compat.Sha256Hash(bytes);
             var s = Convert.ToBase64String(hash).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-            return s.Length >= 20 ? s : s + GenerateRandomPassword(20 - s.Length);
+            CryptographicOperations.ZeroMemory(random);
+            CryptographicOperations.ZeroMemory(bytes);
+            return "Aa1!" + s;
         }
 
         /// <summary>
