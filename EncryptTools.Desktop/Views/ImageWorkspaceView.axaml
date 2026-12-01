@@ -6,105 +6,149 @@
     <UserControl.Resources>
         <views:IconFileNameToImageSourceConverter x:Key="IconFileNameToImageSourceConverter" />
     </UserControl.Resources>
-    <Grid RowDefinitions="Auto,*,Auto" Margin="4" VerticalAlignment="Stretch" MinHeight="240">
-        <!-- 工具栏：FlowPanel + WrapPanel 自适应布局（参考Windows ImageWorkspacePanel） -->
-        <Border Background="#F0F0F0" BorderBrush="#D0D0D0" BorderThickness="1" CornerRadius="2" Padding="8,6">
-            <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" MaxHeight="280">
-                <StackPanel Spacing="4">
-                    <!-- 第一行：基本参数 -->
-                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Name="BtnSelect" Content="选择图片" Margin="0,0,8,0" MinHeight="28" MinWidth="80" />
-                        <Button Name="BtnPastePaths" Content="粘贴路径" Margin="0,0,8,0" MinHeight="28" MinWidth="80"
-                                ToolTip.Tip="从剪贴板添加图片路径。若拖入无效（常见于 Wayland），请在文件管理器中复制后点此处。" />
-                        <TextBlock Text="支持拖拽 / 粘贴路径" VerticalAlignment="Center" Foreground="#666" Margin="0,0,12,0" />
-                          <TextBlock Text="密码文件:" VerticalAlignment="Center" Margin="0,0,4,0" />
-                        <ComboBox Name="CbPwdFile" Width="120" Margin="0,0,8,0" />
-                        <CheckBox Name="ChkPixelation" Content="像素化" IsChecked="False" Margin="0,0,8,0" VerticalAlignment="Center" />
-                        <TextBlock Text="加密模式:" VerticalAlignment="Center" Margin="0,0,4,0" />
-                        <ComboBox Name="CbMode" Width="120" Margin="0,0,8,0" />
-                        <TextBlock Text="块:" VerticalAlignment="Center" Margin="0,0,4,0" />
-                        <ComboBox Name="CbBlock" Width="100" Margin="0,0,0,0" />
-                    </WrapPanel>
-                    
-                    <!-- 第二行：图标覆盖相关 + 按钮区 -->
-                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <CheckBox Name="ChkIconOverlay" Content="图标覆盖" IsChecked="True" Margin="0,0,8,0" VerticalAlignment="Center" />
-                        <Button Name="BtnImportIcons" Content="导入图标" Margin="0,0,8,0" MinHeight="28" MinWidth="80" />
-                        <TextBlock Text="图标:" VerticalAlignment="Center" Margin="0,0,4,0" />
-                        <ComboBox Name="CbIcons" Width="160" MinWidth="140" Margin="0,0,6,0" SelectionChanged="CbIcons_OnSelectionChanged" DropDownOpened="CbIcons_OnDropDownOpened">
-                            <ComboBox.ItemTemplate>
-                                <DataTemplate>
-                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" MinWidth="140" MaxWidth="200">
-                                        <Image Width="16" Height="16" Source="{Binding Converter={StaticResource IconFileNameToImageSourceConverter}}" />
-                                        <TextBlock Text="{Binding}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="140" />
-                                    </StackPanel>
-                                </DataTemplate>
-                            </ComboBox.ItemTemplate>
-                        </ComboBox>
-                        <Image Name="IconPreview" Width="32" Height="32" Margin="0,0,6,0" VerticalAlignment="Center" Stretch="Uniform" />
-                        <TextBlock Text="透明度:" VerticalAlignment="Center" Margin="0,0,4,0" />
-                        <!-- 透明度微调框：文本框+按钮 -->
-                        <Grid ColumnDefinitions="60,*,*" Margin="0,0,8,0" VerticalAlignment="Center">
-                            <TextBox Name="TxbOpacity" Text="80" Margin="0,0,2,0" MinHeight="28" TextAlignment="Center" />
-                            <Button Name="BtnOpacityUp" Content="▲" Grid.Column="1" Margin="0,0,1,0" MinHeight="14" MinWidth="20" />
-                            <Button Name="BtnOpacityDown" Content="▼" Grid.Column="2" Margin="0,0,0,0" MinHeight="14" MinWidth="20" />
+
+    <Grid Name="WorkspaceRoot" RowDefinitions="Auto,5,*,5,120" Margin="0" VerticalAlignment="Stretch" MinHeight="360">
+        <Border Width="{Binding #WorkspaceRoot.Bounds.Width}" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1"
+                CornerRadius="8" Padding="10">
+            <Grid RowDefinitions="Auto,Auto,Auto,Auto">
+                <Grid ColumnDefinitions="Auto,Auto,Auto,Auto">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" Margin="0,0,12,0">
+                        <Button Name="BtnSelect" Classes="tool-button" Content="＋ 选择图片" MinWidth="104" />
+                        <Button Name="BtnPastePaths" Classes="tool-button" Content="粘贴路径" MinWidth="84"
+                                ToolTip.Tip="从剪贴板读取图片路径。Wayland 拖放异常时可复制路径后点击。" />
+                    </StackPanel>
+                    <TextBlock Grid.Column="1" Text="密码文件" VerticalAlignment="Center"
+                               Foreground="#64748B" Margin="0,0,6,0" />
+                    <ComboBox Name="CbPwdFile" Grid.Column="2" Width="300" Margin="0,0,8,0" />
+                    <Button Name="BtnToggleIconSettings" Grid.Column="3" Classes="tool-button"
+                            Content="图标覆盖设置" />
+                </Grid>
+
+                <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" Margin="0,8,0,0">
+                    <CheckBox Name="ChkPixelation" Content="像素化" IsChecked="False"
+                              VerticalAlignment="Center" Margin="0,0,10,0" />
+                    <TextBlock Grid.Column="1" Text="模式" VerticalAlignment="Center"
+                               Foreground="#64748B" Margin="0,0,6,0" />
+                    <ComboBox Name="CbMode" Grid.Column="2" Width="220"
+                              Margin="0,0,10,0" />
+                    <TextBlock Grid.Column="3" Text="块大小" VerticalAlignment="Center"
+                               Foreground="#64748B" Margin="0,0,6,0" />
+                    <ComboBox Name="CbBlock" Grid.Column="4" Width="80" />
+                    <CheckBox Name="ChkIconOverlay" Grid.Column="5" Content="图标覆盖"
+                              IsChecked="True" VerticalAlignment="Center" Margin="10,0,10,0" />
+                </Grid>
+
+                <Border Name="IconSettingsPanel" Grid.Row="2" IsVisible="False"
+                        Width="720" HorizontalAlignment="Left"
+                        Margin="0,8,0,0" Padding="10" Background="#F8FAFC"
+                        BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6">
+                    <StackPanel Spacing="8">
+                        <Grid ColumnDefinitions="Auto,Auto,Auto,Auto">
+                            <Button Name="BtnImportIcons" Classes="tool-button" Content="导入图标" MinWidth="88" />
+                            <ComboBox Name="CbIcons" Grid.Column="1" Width="240" Margin="8,0,16,0"
+                                      SelectionChanged="CbIcons_OnSelectionChanged"
+                                      DropDownOpened="CbIcons_OnDropDownOpened">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <Image Width="16" Height="16"
+                                                   Source="{Binding Converter={StaticResource IconFileNameToImageSourceConverter}}" />
+                                            <TextBlock Text="{Binding}" VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis" MaxWidth="130" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <TextBlock Grid.Column="2" Text="预览" VerticalAlignment="Center"
+                                       Foreground="#64748B" Margin="0,0,6,0" />
+                            <Image Name="IconPreview" Grid.Column="3" Width="26" Height="26"
+                                   VerticalAlignment="Center" Stretch="Uniform" />
                         </Grid>
-                        <TextBlock Text="图标块:" VerticalAlignment="Center" Margin="0,0,4,0" />
-                        <ComboBox Name="CbIconBlock" Width="100" MinWidth="80" Margin="0,0,8,0" />
-                        <CheckBox Name="ChkIconRandomize" Content="图标无序化" Margin="0,0,0,0" VerticalAlignment="Center" />
-                         <Button Name="BtnEncrypt" Content="加密(批量)" Background="#4169E1" Foreground="White" Margin="0,0,6,0" MinHeight="28" MinWidth="96" />
-                        <Button Name="BtnDecrypt" Content="解密(批量)" Background="#2E8B57" Foreground="White" Margin="0,0,6,0" MinHeight="28" MinWidth="96" />
-                        <Button Name="BtnSave" Content="保存输出(批量)" Margin="0,0,8,0" MinHeight="28" MinWidth="112" />
-                        <Button Name="BtnClearImages" Content="清空图片" Margin="0,0,0,0" MinHeight="28" MinWidth="80" />
-                    </WrapPanel>
-                    
-                    <!-- 第三行：操作按钮（可独立换行） -->
-                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                       
-                    </WrapPanel>
-                </StackPanel>
-            </ScrollViewer>
+
+                        <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*">
+                            <TextBlock Text="透明度" VerticalAlignment="Center" Foreground="#64748B" />
+                            <Grid Grid.Column="1" ColumnDefinitions="52,*,*" Width="96"
+                                  Margin="6,0,16,0" VerticalAlignment="Center">
+                                <TextBox Name="TxbOpacity" Text="80" Margin="0,0,2,0"
+                                         TextAlignment="Center" />
+                                <Button Name="BtnOpacityUp" Grid.Column="1" Content="＋"
+                                        Margin="0,0,1,0" MinHeight="14" MinWidth="18" Padding="0" />
+                                <Button Name="BtnOpacityDown" Grid.Column="2" Content="－"
+                                        Margin="0" MinHeight="14" MinWidth="18" Padding="0" />
+                            </Grid>
+                            <TextBlock Grid.Column="2" Text="图标块" VerticalAlignment="Center" Foreground="#64748B" Margin="0,0,6,0" />
+                            <ComboBox Name="CbIconBlock" Grid.Column="3" Width="84" Margin="0,0,16,0" />
+                            <CheckBox Name="ChkIconRandomize" Grid.Column="4" Content="图标乱序化"
+                                      VerticalAlignment="Center" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Grid Grid.Row="3" RowDefinitions="Auto,Auto" Margin="0,8,0,0">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Button Name="BtnEncrypt" Classes="tool-button primary-button"
+                            Content="批量加密" MinWidth="100" />
+                    <Button Name="BtnDecrypt" Classes="tool-button success-button"
+                            Content="批量解密" MinWidth="100" />
+                    <Button Name="BtnSave" Classes="tool-button" Content="保存输出" MinWidth="92" />
+                    <Button Name="BtnClearImages" Classes="tool-button" Content="清空图片" MinWidth="92" />
+                    </StackPanel>
+                    <TextBlock Grid.Row="1" Text="原图与结果并排预览，支持 Ctrl + 滚轮缩放；图片处理为视觉混淆"
+                               VerticalAlignment="Center" TextWrapping="Wrap"
+                               Foreground="#94A3B8" FontSize="10" Margin="0,6,0,0" />
+                </Grid>
+            </Grid>
         </Border>
 
-        <Grid Name="DropHost" Grid.Row="1" Margin="0,8,0,4" MinHeight="260">
-            <TextBlock Name="Placeholder"
-                       Text="选择图片或拖拽到此处"
-                       HorizontalAlignment="Center" VerticalAlignment="Center"
-                       Foreground="#888888" FontSize="16" TextAlignment="Center" />
-            <!-- 多图片标签：横向滚动显示（参考Windows设计） -->
-            <TabControl Name="SheetTabs" IsVisible="False" SelectionChanged="SheetTabs_OnSelectionChanged" TabStripPlacement="Top">
-                <TabControl.Styles>
-                    <!-- TabStrip 使用 ScrollViewer 实现横向滚动，避免标签错乱 -->
-                    <Style Selector="TabControl /template/TabStrip">
-                        <Setter Property="Template">
-                            <Setter.Value>
-                                <ControlTemplate>
-                                    <Border BorderBrush="#D0D0D0" BorderThickness="0,0,0,1" Background="Transparent">
-                                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" 
-                                                      Height="36" Margin="0,0,0,0" Padding="0">
-                                            <ItemsPresenter />
-                                        </ScrollViewer>
-                                    </Border>
-                                </ControlTemplate>
-                            </Setter.Value>
-                        </Setter>
-                    </Style>
-                    <!-- TabItem 样式：固定高度、最小宽度、自动换行省略号 -->
-                    <Style Selector="TabItem">
-                        <Setter Property="MinWidth" Value="120" />
-                        <Setter Property="Height" Value="36" />
-                        <Setter Property="Padding" Value="12,8,12,4" />
-                        <Setter Property="FontSize" Value="13" />
-                    </Style>
-                    <!-- TabItem 的标头内容居中对齐 -->
-                    <Style Selector="TabItem /template/ TextBlock">
-                        <Setter Property="VerticalAlignment" Value="Center" />
-                        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-                    </Style>
-                </TabControl.Styles>
-            </TabControl>
-        </Grid>
+        <GridSplitter Grid.Row="1" Height="5" ResizeDirection="Rows"
+                      Background="#E2E8F0" HorizontalAlignment="Stretch" />
 
-        <TextBlock Grid.Row="2" Name="LblImageStatus" Text="就绪" Margin="0,4,0,0" />
+        <Border Name="DropHost" Grid.Row="2" MinHeight="220"
+                Background="#FFFFFF" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="8">
+            <Grid>
+                <TextBlock Name="Placeholder"
+                           Text="选择图片或拖拽图片到这里"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                           Foreground="#64748B" FontSize="17" TextAlignment="Center" />
+                <TabControl Name="SheetTabs" IsVisible="False"
+                            SelectionChanged="SheetTabs_OnSelectionChanged" TabStripPlacement="Top">
+                    <TabControl.Styles>
+                        <Style Selector="TabItem">
+                            <Setter Property="MinWidth" Value="120" />
+                            <Setter Property="Height" Value="30" />
+                            <Setter Property="Padding" Value="10,5" />
+                            <Setter Property="FontSize" Value="12" />
+                        </Style>
+                    </TabControl.Styles>
+                </TabControl>
+            </Grid>
+        </Border>
+
+        <GridSplitter Grid.Row="3" Height="5" ResizeDirection="Rows"
+                      Background="#E2E8F0" HorizontalAlignment="Stretch" />
+
+        <Border Grid.Row="4" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1"
+                CornerRadius="8" Padding="8">
+            <DockPanel LastChildFill="True">
+                <Grid DockPanel.Dock="Top" Height="24" ColumnDefinitions="*,Auto" Margin="8,0,8,4">
+                    <TextBlock Text="运行日志" FontSize="11" FontWeight="SemiBold"
+                               Foreground="#475569" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Name="LblImageStatus" Text="就绪"
+                               FontSize="10" Foreground="#64748B" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
+                </Grid>
+                <TextBox Name="WorkspaceLogBox" Classes="workspace-log"
+                         Margin="8,0,8,8"
+                         IsReadOnly="True"
+                         AcceptsReturn="True"
+                         TextWrapping="Wrap"
+                         FontFamily="Consolas, monospace"
+                         FontSize="10"
+                         Background="#FFFFFF"
+                         Foreground="#111827"
+                         BorderThickness="0"
+                         CornerRadius="5" />
+            </DockPanel>
+        </Border>
     </Grid>
 </UserControl>

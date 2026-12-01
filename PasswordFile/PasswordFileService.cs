@@ -13,7 +13,8 @@ namespace EncryptTools.PasswordFile
     {
         public static string GetPwdDirectory()
         {
-            return Path.Combine(AppContext.BaseDirectory, "pwd");
+            EncryptTools.AppPaths.EnsureDirectories();
+            return EncryptTools.AppPaths.PasswordDirectory;
         }
 
         public static void EnsurePwdDirectory()
@@ -43,9 +44,9 @@ namespace EncryptTools.PasswordFile
         }
 
         /// <summary>通过统一入口读取密码，保持对原有 CBC/GCM 密码文件的完全兼容。</summary>
-        public static string LoadPassword(string filePath)
+        public static string LoadPassword(string filePath, string? masterPassword = null)
         {
-            return PasswordFileHelper.LoadPasswordFromFile(filePath);
+            return PasswordFileHelper.LoadPasswordFromFile(filePath, masterPassword);
         }
 
         /// <summary>通过统一入口保存密码；底层格式仍由 PasswordFileHelper 维护。</summary>

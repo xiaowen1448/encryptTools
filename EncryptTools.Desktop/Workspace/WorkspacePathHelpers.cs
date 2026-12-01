@@ -5,7 +5,7 @@ using System.Linq;
 
 namespace EncryptTools.Desktop.Workspace;
 
-/// <summary>与 Windows WorkspaceForm 一致的路径去重与公共父目录计算（简化移植）。</summary>
+/// <summary>工作区路径去重与公共父目录计算。</summary>
 internal static class WorkspacePathHelpers
 {
     public static List<string> RemoveNestedPaths(List<string> paths)

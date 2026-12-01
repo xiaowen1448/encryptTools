@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
@@ -14,6 +16,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using EncryptTools;
 using EncryptTools.Desktop.Input;
+using EncryptTools.Desktop.Logging;
 using EncryptTools.Desktop.Workspace;
 using EncryptTools.PasswordFile;
 
@@ -21,38 +24,43 @@ namespace EncryptTools.Desktop.Views;
 
 public partial class FileWorkspaceView : UserControl
 {
-    private readonly TextBox? _log;
+    private readonly TextBox _log;
     private readonly Action<string>? _setStatus;
     private readonly ObservableCollection<FileWorkspaceRow> _rows = new();
     private readonly HashSet<string> _rowPaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentQueue<string> _pendingUiLogs = new();
+    private int _logFlushScheduled;
+    private const int MaxUiLogLength = 300_000;
     private CancellationTokenSource? _cts;
     private CancellationTokenSource _discoveryCts = new();
     private readonly SemaphoreSlim _discoverySlots = new(2, 2);
     private string? _lastNonInPlaceOutputRoot;
 
     /// <summary>供 XAML 加载器 / 设计器（无参构造）；运行时应使用 <see cref="FileWorkspaceView(TextBox?, Action{string}?)" />。</summary>
-    public FileWorkspaceView() : this(null, null)
+    public FileWorkspaceView() : this(null)
     {
     }
 
-    public FileWorkspaceView(TextBox? logBox, Action<string>? setStatus = null)
+    public FileWorkspaceView(Action<string>? setStatus = null)
     {
         InitializeComponent();
-        _log = logBox;
+        _log = WorkspaceLogBox;
         _setStatus = setStatus;
         FilePathsGrid.ItemsSource = _rows;
         Loaded += (_, _) => DragDropCompat.EnableAllowDropRecursive(this);
         _rows.CollectionChanged += OnRowsCollectionChanged;
 
         CbAlgo.Items.Add("AES-256-GCM");
-        CbAlgo.Items.Add("AES-128-CBC");
-        CbAlgo.Items.Add("ChaCha20-Poly1305");
-        CbAlgo.Items.Add("SM4");
+        CbAlgo.Items.Add("AES-256-CBC+HMAC");
         CbAlgo.SelectedIndex = Environment.Version.Major >= 8 ? 0 : 1;
 
         foreach (var s in new[] { ".enc1", ".enc2", ".enc", ".aes", ".bin", ".dat", ".secure" })
             CbSuffix.Items.Add(s);
-        CbSuffix.SelectedIndex = 0;
+        CbSuffix.SelectedIndex = 1;
+        CbAlgo.SelectionChanged += (_, _) =>
+        {
+            CbSuffix.SelectedItem = CbAlgo.SelectedIndex == 0 ? ".enc2" : ".enc1";
+        };
 
         RefreshPwdCombo();
 
@@ -65,6 +73,7 @@ public partial class FileWorkspaceView : UserControl
             _discoveryCts = new CancellationTokenSource();
             _rows.Clear();
             _rowPaths.Clear();
+            UpdateListSummary();
             SetStatusSafe("列表已清空。");
         };
         BtnPastePaths.Click += async (_, _) => await PastePathsFromClipboardAsync();
@@ -244,18 +253,24 @@ public partial class FileWorkspaceView : UserControl
 
     private void AppendLog(string line)
     {
-        void Do()
-        {
-            if (_log == null) return;
-            var prev = _log.Text ?? "";
-            _log.Text = prev + $"[{DateTime.Now:HH:mm:ss}] {line}{Environment.NewLine}";
-        }
-        RunUi(Do);
+        WriteLog($"[{DateTime.Now:HH:mm:ss}] {line}");
     }
 
     private void OnRowsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        RunUi(() => DragDropCompat.EnableAllowDropRecursive(FilePathsGrid));
+        RunUi(() =>
+        {
+            DragDropCompat.EnableAllowDropRecursive(FilePathsGrid);
+            UpdateListSummary();
+        });
+    }
+
+    private void UpdateListSummary()
+    {
+        if (EmptyHint != null)
+            EmptyHint.IsVisible = _rows.Count == 0;
+        if (LblFileSummary != null)
+            LblFileSummary.Text = _rows.Count == 0 ? "暂无文件" : $"共 {_rows.Count} 个文件或文件夹";
     }
 
     internal void RunUi(Action action)
@@ -482,6 +497,8 @@ public partial class FileWorkspaceView : UserControl
 
             var pwdPath = GetSelectedPwdFilePath();
             var pwdHash = TryPwdHash(pwdPath);
+            WriteLog($"密码文件: {pwdPath ?? "(未选择)"}");
+            WriteLog($"加密参数: {MapAlgorithm()}, PBKDF2={CryptoService.DefaultIterations}, AES={CryptoService.DefaultKeySizeBits}");
             bool inPlace = ChkOverwrite.IsChecked == true;
             var algorithm = MapAlgorithm();
             var encryptedExt = GetSelectedEncryptedExtension(algorithm);
@@ -519,7 +536,7 @@ public partial class FileWorkspaceView : UserControl
                     RandomFileNameFormat = "hex",
                     Algorithm = algorithm,
                     Password = password,
-                    Iterations = 200_000,
+                    Iterations = CryptoService.DefaultIterations,
                     AesKeySizeBits = 256,
                     Log = WriteLog,
                     DiscoveryProgress = CreateOperationDiscoveryProgress("加密"),
@@ -530,7 +547,7 @@ public partial class FileWorkspaceView : UserControl
                 var enc = new FileEncryptor(options);
                 RunUi(() => UpdateRowProgress(source, 0, decryptMode: false));
                 var rowProgress = new RowProgress(this, source, decrypt: false);
-                await enc.EncryptAsync(rowProgress, _cts.Token);
+                await Task.Run(() => enc.EncryptAsync(rowProgress, _cts.Token));
                 RunUi(() => UpdateRowProgress(source, 100, decryptMode: false));
                 if (!isDir)
                 {
@@ -582,6 +599,8 @@ public partial class FileWorkspaceView : UserControl
 
             var pwdPath = GetSelectedPwdFilePath();
             var pwdHash = TryPwdHash(pwdPath);
+            WriteLog($"密码文件: {pwdPath ?? "(未选择)"}");
+            WriteLog("解密参数: 从加密文件头读取算法、迭代次数和密钥长度");
             var algorithm = MapAlgorithm();
             var encryptedExt = GetSelectedEncryptedExtension(algorithm);
 
@@ -611,7 +630,7 @@ public partial class FileWorkspaceView : UserControl
                         RandomizeFileName = false,
                         Algorithm = algorithm,
                         Password = password,
-                        Iterations = 200_000,
+                        Iterations = CryptoService.DefaultIterations,
                         AesKeySizeBits = 256,
                         Log = WriteLog,
                         DiscoveryProgress = CreateOperationDiscoveryProgress("解密"),
@@ -622,7 +641,7 @@ public partial class FileWorkspaceView : UserControl
                     var dec = new FileEncryptor(options);
                     RunUi(() => UpdateRowProgress(source, 0, decryptMode: true));
                     var rowProgress = new RowProgress(this, source, decrypt: true);
-                    await dec.DecryptAsync(rowProgress, _cts.Token);
+                    await Task.Run(() => dec.DecryptAsync(rowProgress, _cts.Token));
                     RunUi(() => UpdateRowProgress(source, 100, decryptMode: true));
                     if (!isDir)
                     {
@@ -649,7 +668,7 @@ public partial class FileWorkspaceView : UserControl
                     RandomizeFileName = false,
                     Algorithm = algorithm,
                     Password = password,
-                    Iterations = 200_000,
+                    Iterations = CryptoService.DefaultIterations,
                     AesKeySizeBits = 256,
                     Log = WriteLog,
                     DiscoveryProgress = CreateOperationDiscoveryProgress("解密"),
@@ -663,7 +682,7 @@ public partial class FileWorkspaceView : UserControl
                 IProgress<double> bulkProgress = row != null
                     ? new RowProgress(this, source, decrypt: true)
                     : new Progress<double>(_ => { });
-                await new FileEncryptor(options).DecryptAsync(bulkProgress, _cts.Token);
+                await Task.Run(() => new FileEncryptor(options).DecryptAsync(bulkProgress, _cts.Token));
                 if (row != null)
                     RunUi(() => UpdateRowProgress(source, 100, decryptMode: true));
             }
@@ -701,12 +720,41 @@ public partial class FileWorkspaceView : UserControl
     {
         if (string.IsNullOrEmpty(m)) return;
         var line = m.IndexOf(']') > 0 ? m : $"[{DateTime.Now:HH:mm:ss}] {m}";
-        void Do()
+        ProgramLog.Write(line);
+        if (line.Contains("GCM 分块", StringComparison.Ordinal))
+            return;
+        _pendingUiLogs.Enqueue(line);
+        if (Interlocked.Exchange(ref _logFlushScheduled, 1) == 0)
+            Dispatcher.UIThread.Post(FlushUiLogs);
+    }
+
+    private void FlushUiLogs()
+    {
+        try
         {
-            if (_log == null) return;
-            _log.Text = (_log.Text ?? "") + line + Environment.NewLine;
+            var builder = new StringBuilder();
+            int count = 0;
+            while (count < 200 && _pendingUiLogs.TryDequeue(out var queued))
+            {
+                builder.AppendLine(queued);
+                count++;
+            }
+            if (count == 0) return;
+
+            string updated = (_log.Text ?? "") + builder;
+            if (updated.Length > MaxUiLogLength)
+            {
+                int newline = updated.IndexOf('\n', updated.Length - MaxUiLogLength);
+                updated = newline >= 0 ? updated[(newline + 1)..] : updated[^MaxUiLogLength..];
+            }
+            _log.Text = updated;
+            _log.CaretIndex = _log.Text.Length;
         }
-        if (Dispatcher.UIThread.CheckAccess()) Do();
-        else Dispatcher.UIThread.Post(Do);
+        finally
+        {
+            Interlocked.Exchange(ref _logFlushScheduled, 0);
+            if (!_pendingUiLogs.IsEmpty && Interlocked.Exchange(ref _logFlushScheduled, 1) == 0)
+                Dispatcher.UIThread.Post(FlushUiLogs);
+        }
     }
 }

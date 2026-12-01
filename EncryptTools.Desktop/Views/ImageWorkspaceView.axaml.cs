@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -21,6 +22,7 @@ using EncryptTools;
 using EncryptTools.Desktop.ImageWork;
 using EncryptTools.Desktop.Imaging;
 using EncryptTools.Desktop.Input;
+using EncryptTools.Desktop.Logging;
 using EncryptTools.Desktop.Workspace;
 using EncryptTools.PasswordFile;
 using SixLabors.ImageSharp;
@@ -38,6 +40,9 @@ public partial class ImageWorkspaceView : UserControl
 
     private readonly TextBox _log;
     private readonly List<string> _imagePaths = new();
+    private readonly ConcurrentQueue<string> _pendingUiLogs = new();
+    private int _logFlushScheduled;
+    private const int MaxUiLogLength = 300_000;
     private bool _lastActionWasDecrypt;
 
     private sealed class PreviewZoomState
@@ -61,16 +66,16 @@ public partial class ImageWorkspaceView : UserControl
         public Image<Rgba32>? DecryptedImageFull { get; set; }
     }
 
-    public ImageWorkspaceView(TextBox logBox)
+    public ImageWorkspaceView()
     {
         InitializeComponent();
+        _log = WorkspaceLogBox;
         Loaded += (_, _) =>
         {
             DragDropCompat.EnableAllowDropRecursive(this);
             // XAML 填充早期 SheetTabs 会触发 SelectionChanged，当时 LblImageStatus 可能尚未赋值；Loaded 后再同步状态栏
             UpdateStatus();
         };
-        _log = logBox;
 
         CbMode.Items.Add("不可逆马赛克(仅效果)");
         CbMode.Items.Add("密钥置乱(可逆)");
@@ -97,6 +102,11 @@ public partial class ImageWorkspaceView : UserControl
 
         BtnSelect.Click += async (_, _) => await SelectImagesAsync();
         BtnPastePaths.Click += async (_, _) => await PastePathsFromClipboardAsync();
+        BtnToggleIconSettings.Click += (_, _) =>
+        {
+            IconSettingsPanel.IsVisible = !IconSettingsPanel.IsVisible;
+            BtnToggleIconSettings.Content = IconSettingsPanel.IsVisible ? "收起图标设置" : "图标覆盖设置";
+        };
         BtnImportIcons.Click += async (_, _) => await ImportIconsAsync();
         BtnClearImages.Click += (_, _) => ClearImages();
         BtnEncrypt.Click += async (_, _) => await RunEncryptAsync();
@@ -235,14 +245,8 @@ public partial class ImageWorkspaceView : UserControl
 
     internal static string GetIcoDirectory()
     {
-        try
-        {
-            return Path.Combine(AppContext.BaseDirectory, "ico");
-        }
-        catch
-        {
-            return Path.Combine(Environment.CurrentDirectory, "ico");
-        }
+        AppPaths.EnsureDirectories();
+        return AppPaths.IconDirectory;
     }
 
     public void RefreshPwdCombo()
@@ -425,7 +429,7 @@ public partial class ImageWorkspaceView : UserControl
         {
             Mode = (ImageMode)Math.Max(0, Math.Min(4, CbMode.SelectedIndex)),
             BlockSize = block,
-            Iterations = 200_000,
+            Iterations = CryptoService.DefaultIterations,
             SaltBase64 = Convert.ToBase64String(salt),
             PixelationEnabled = ChkPixelation.IsChecked == true,
             IconOverlayEnabled = ChkIconOverlay.IsChecked == true,
@@ -481,7 +485,7 @@ public partial class ImageWorkspaceView : UserControl
         var pwd = GetPassword();
         if (string.IsNullOrWhiteSpace(pwd))
         {
-            AppendLog("请先选择密码文件。");
+            AppendLog("请先选择有效的密码文件。");
             return;
         }
         var pwdPath = GetSelectedPwdFilePath();
@@ -550,7 +554,7 @@ public partial class ImageWorkspaceView : UserControl
         var pwd = GetPassword();
         if (string.IsNullOrWhiteSpace(pwd))
         {
-            AppendLog("请先选择密码文件。");
+            AppendLog("请先选择有效的密码文件。");
             return;
         }
         var pwdPath = GetSelectedPwdFilePath();
@@ -1072,13 +1076,40 @@ public partial class ImageWorkspaceView : UserControl
 
     private void AppendLog(string line)
     {
-        void Do()
+        ProgramLog.Write(line);
+        _pendingUiLogs.Enqueue($"[{DateTime.Now:HH:mm:ss}] {line}");
+        if (Interlocked.Exchange(ref _logFlushScheduled, 1) == 0)
+            Dispatcher.UIThread.Post(FlushUiLogs);
+    }
+
+    private void FlushUiLogs()
+    {
+        try
         {
-            var prev = _log.Text ?? "";
-            _log.Text = prev + $"[{DateTime.Now:HH:mm:ss}] {line}{Environment.NewLine}";
+            var builder = new StringBuilder();
+            int count = 0;
+            while (count < 200 && _pendingUiLogs.TryDequeue(out var queued))
+            {
+                builder.AppendLine(queued);
+                count++;
+            }
+            if (count == 0) return;
+
+            string updated = (_log.Text ?? "") + builder;
+            if (updated.Length > MaxUiLogLength)
+            {
+                int newline = updated.IndexOf('\n', updated.Length - MaxUiLogLength);
+                updated = newline >= 0 ? updated[(newline + 1)..] : updated[^MaxUiLogLength..];
+            }
+            _log.Text = updated;
+            _log.CaretIndex = _log.Text.Length;
         }
-        if (Dispatcher.UIThread.CheckAccess()) Do();
-        else Dispatcher.UIThread.Post(Do);
+        finally
+        {
+            Interlocked.Exchange(ref _logFlushScheduled, 0);
+            if (!_pendingUiLogs.IsEmpty && Interlocked.Exchange(ref _logFlushScheduled, 1) == 0)
+                Dispatcher.UIThread.Post(FlushUiLogs);
+        }
     }
 }
 

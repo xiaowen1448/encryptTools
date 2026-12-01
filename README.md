@@ -1,63 +1,127 @@
-加密工具ui介绍
+# encryptTools
 
-程序主页面
-<img width="1181" height="845" alt="image" src="https://github.com/user-attachments/assets/cdba3f0c-f7d1-40e9-bd74-a47c32778b1b" />
+跨平台文件加密与图片处理工作台，使用 `C# + Avalonia + .NET 8`，支持 Windows、Ubuntu/Linux 和 macOS。
 
+## 程序页面
 
+### 文件加密
 
-文件加密解密：
+![文件加密工作区](docs/images/file-workspace.png)
 
-<img width="1844" height="1080" alt="image" src="https://github.com/user-attachments/assets/fd3017c4-595e-4b0f-aba6-383990a4f952" />
+- 批量添加文件、文件夹或粘贴路径。
+- 支持 AES-256-GCM、AES-256-CBC + HMAC-SHA256。
+- 支持覆盖加密、递归目录、随机文件名和任务取消。
+- 三段式布局，工具栏、文件列表和日志区可拖动调整大小。
 
-<img width="1844" height="1080" alt="image" src="https://github.com/user-attachments/assets/a4867340-7811-4230-86b7-be3589714333" />
+### 图片加密
 
+![图片加密工作区](docs/images/image-workspace.png)
 
-加密为exe程序，输入密码错误，自毁exe文件
+- 图片批量导入、原图/结果并排预览、缩放和保存输出。
+- 支持像素化、密钥置乱、像素 XOR、分块置乱、Arnold 置乱和图标覆盖。
+- 图片处理属于视觉混淆，不用于敏感数据的密码学加密。
 
-<img width="1844" height="1080" alt="image" src="https://github.com/user-attachments/assets/5ca05886-19a1-4f84-9fc5-a559f1a22043" />
+## 主要功能
 
-<img width="1844" height="1080" alt="image" src="https://github.com/user-attachments/assets/7cda6f6a-5c4a-477b-a120-5a0e2e0258b3" />
+- 左侧菜单切换文件、图片和密码文件管理。
+- 密码文件支持新建、导入和编辑，加密时只需选择 `.pwd` 文件。
+- 白底黑字日志区，悬停不变色；运行日志自动保存到程序目录 `log`。
+- 批量任务在后台线程执行，避免界面卡死。
+- Windows 自定义标题栏支持拖动和最大化后还原拖动。
+- 单文件发布，Windows/Linux 不依赖额外 DLL；macOS 仅保留必要原生 `dylib`。
 
-<img width="1575" height="800" alt="image" src="https://github.com/user-attachments/assets/d099a426-5877-4383-96e6-c24d7835cbc5" />
+## 安全设计
 
+- 默认 AES-256-GCM，PBKDF2-HMAC-SHA256 迭代次数 `600,000`。
+- GCM 每个 4 MiB 分块使用独立随机 nonce，文件头、分块大小、明文长度和块序号均纳入认证。
+- AES-256-CBC 使用 Encrypt-then-MAC，解密前先验证 HMAC-SHA256。
+- 新文件格式为 `WXENC001` v3，兼容读取旧版 v1/v2 文件。
+- 派生密钥在使用后通过 `CryptographicOperations.ZeroMemory` 擦除。
+- 新版 `.pwd` 使用 `WXPWD004` 格式，通过 AES-256-GCM 保护文件内密码内容。
 
-图片像素化加密解密
+> `.pwd` 文件本身包含解密所需信息，请像保管密码一样妥善保管，不要与加密文件一起公开传输。
 
-马赛克效果
+## 环境要求
 
-<img width="1834" height="1009" alt="image" src="https://github.com/user-attachments/assets/a9a661cc-8424-4272-8d25-81b80fa6e12d" />
+- .NET 8 SDK
+- Windows 安装包需要 Inno Setup 6
+- macOS 安装包需要 Xcode Command Line Tools（`pkgbuild`）
+- Ubuntu DEB 需要 `dpkg-deb`
 
+## 构建与运行
 
-密钥置乱
+### Windows
 
+```bat
+build.cmd
+```
 
-<img width="1834" height="1009" alt="image" src="https://github.com/user-attachments/assets/4d17ea12-ca75-4ffa-b286-30ddf0d3a54f" />
+输出目录：
 
+- `publish\windows\encryptTools.exe`
+- `publish\windows\EncryptTools.GcmCli.exe`
+- `publish\windows\encryptTools.zip`
+- `publish\windows\encryptTools-setup.exe`
 
-像素xor
+安装器默认安装到 `%LOCALAPPDATA%\Programs\encryptTools`，创建开始菜单快捷方式，可选桌面快捷方式。
 
-<img width="1834" height="1009" alt="image" src="https://github.com/user-attachments/assets/3001345d-1584-4c93-84e9-2cde8246ae50" />
+### Ubuntu / Linux
 
+```bash
+chmod +x build-ubuntu.sh
+SELF_CONTAINED=true ./build-ubuntu.sh
+```
 
-分块置乱
+输出目录：`publish\linux`
 
-<img width="1834" height="1009" alt="image" src="https://github.com/user-attachments/assets/10eb6655-d359-4a14-8b54-6352e0aecd1f" />
+默认生成：
 
+- `encryptTools` 单文件程序
+- `encryptTools_linux-x64.AppDir`
+- `encryptTools_linux-x64.tar.gz`
+- `encryptTools_linux-x64.deb`
 
-图片遮挡式加密解密：
+DEB 安装到 `/usr/lib/encryptTools`，通过 `/usr/bin/encryptTools` 启动，并创建应用菜单快捷方式。
 
-<img width="1844" height="1080" alt="image" src="https://github.com/user-attachments/assets/47cb515b-c35a-4305-9dd4-d628584eb632" />
+### macOS
 
-<img width="1844" height="1080" alt="image" src="https://github.com/user-attachments/assets/03e48403-1bae-44be-b897-52aa8614527e" />
+```bash
+chmod +x build-macos.sh
+SELF_CONTAINED=true ./build-macos.sh
+```
 
-<img width="1844" height="1080" alt="image" src="https://github.com/user-attachments/assets/a09a67f8-88ba-428c-ac5b-e7ef97774333" />
+输出目录：`publish\macos`
 
+默认生成：
 
-增加图标无序化覆盖加密解密
+- `encryptTools.app`
+- `encryptTools_macos_<arch>.tar.gz`
+- `encryptTools_macos_<arch>.pkg`
 
+PKG 安装到 `/Applications`。可通过 `SIGN_IDENTITY` 配置应用和安装包签名。
 
-<img width="1835" height="1075" alt="image" src="https://github.com/user-attachments/assets/b79f0c41-5de7-4c3d-93a9-45958ecb2762" />
+## 命令行工具
 
+文件加解密：
 
-<img width="1835" height="1075" alt="image" src="https://github.com/user-attachments/assets/12efdd21-4d3a-45aa-9098-acb6115b9c3d" />
+```bash
+EncryptTools.GcmCli --encrypt --input plain.bin --output plain.bin.enc2 --password-file password.txt
+EncryptTools.GcmCli --decrypt --input plain.bin.enc2 --output restored.bin --password-file password.txt
+```
 
+密码文件：
+
+```bash
+EncryptTools.GcmCli --encrypt-pwd --output secret.pwd --password-file password.txt
+EncryptTools.GcmCli --decrypt-pwd --input secret.pwd
+```
+
+## 日志
+
+程序运行时自动在可执行文件目录创建 `log` 文件夹，按日期保存：
+
+```text
+log/encryptTools-YYYYMMDD.log
+```
+
+日志包含任务发现、算法参数、GCM 分块、CBC 完整性校验、输出大小和异常信息，不记录密码或密钥。

@@ -1,81 +1,76 @@
 @echo off
 setlocal enabledelayedexpansion
 
-rem ============================================================
-rem encryptTools 打包脚本（单 exe 兼容）
-rem - 主程序 net48，.NET 4.6 可运行
-rem - 选 GCM 且本机已装 .NET 8 时通过同目录 EncryptTools.GcmCli.dll 执行；未装则自动用 CBC
-rem - 输出: dist\encryptTools\encryptTools.exe + EncryptTools.GcmCli.dll + .runtimeconfig.json
-rem ============================================================
-
 cd /d "%~dp0"
 
-set CONFIG=Release
-set RID=win-x64
-set OUT_DIR=%CD%\dist\encryptTools
-set OUT_GCM=%CD%\dist\encryptTools_gcm_temp
+taskkill /F /IM encryptTools.exe >nul 2>nul
 
-for /f "tokens=1 delims=." %%a in ('dotnet --version 2^>nul') do set DOTNET_MAJOR=%%a
-if "%DOTNET_MAJOR%"=="" (
-  echo.
-  echo [encryptTools] ERROR: dotnet SDK not found. Please install .NET SDK.
-  exit /b 1
-)
-echo [encryptTools] Using .NET SDK %DOTNET_MAJOR%
-
-echo.
-echo [encryptTools] Cleaning output...
-taskkill /f /im encryptTools.exe >nul 2>&1
-taskkill /f /im EncryptTools.FrameworkDependent.exe >nul 2>&1
-
-if exist "%CD%\bin" rmdir /s /q "%CD%\bin"
-if exist "%CD%\obj" rmdir /s /q "%CD%\obj"
+set "CONFIG=Release"
+set "RID=win-x64"
+set "OUT_DIR=%CD%\publish\windows"
+set "GCM_DIR=%OUT_DIR%"
+set "DESKTOP_PROJ=%CD%\EncryptTools.Desktop\EncryptTools.Desktop.csproj"
+set "GCM_PROJ=%CD%\EncryptTools.GcmCli\EncryptTools.GcmCli.csproj"
+set "ZIP_TMP=%TEMP%\encryptTools_%RANDOM%_%RANDOM%.zip"
+set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
 
 if exist "%OUT_DIR%" rmdir /s /q "%OUT_DIR%"
-if exist "%OUT_GCM%" rmdir /s /q "%OUT_GCM%"
-mkdir "%OUT_DIR%" >nul 2>&1
-mkdir "%OUT_GCM%" >nul 2>&1
+if not exist "%OUT_DIR%" mkdir "%OUT_DIR%"
 
 echo.
-echo [encryptTools] Restoring...
-dotnet restore "%CD%\EncryptTools.FrameworkDependent.csproj"
-if errorlevel 1 goto :fail
-dotnet restore "%CD%\EncryptTools.GcmCli\EncryptTools.GcmCli.csproj"
-if errorlevel 1 goto :fail
-
-echo.
-echo [encryptTools] Publishing for .NET 4.8...
-dotnet publish "%CD%\EncryptTools.FrameworkDependent.csproj" ^
-  -c %CONFIG% ^
-  -r %RID% ^
-  -f net48 ^
-  --self-contained false ^
-  -o "%OUT_DIR%" ^
-  /p:DebugType=None ^
-  /p:DebugSymbols=false ^
-  /p:GenerateDocumentationFile=false
-if errorlevel 1 goto :fail
-
-echo.
-echo [encryptTools] Publishing GcmCli for .NET 8...
-dotnet publish "%CD%\EncryptTools.GcmCli\EncryptTools.GcmCli.csproj" ^
+echo [encryptTools] Publishing Avalonia desktop for %RID%...
+dotnet publish "%DESKTOP_PROJ%" ^
   -c %CONFIG% ^
   -r %RID% ^
   -f net8.0 ^
-  --self-contained false ^
-  -o "%OUT_GCM%" ^
+  --self-contained true ^
+  -o "%OUT_DIR%" ^
+  /p:PublishReadyToRun=true ^
+  /p:PublishSingleFile=true ^
+  /p:IncludeNativeLibrariesForSelfExtract=true ^
+  /p:WarningLevel=0 ^
+  /p:NuGetAudit=false ^
   /p:DebugType=None ^
   /p:DebugSymbols=false
 if errorlevel 1 goto :fail
 
-copy /Y "%OUT_GCM%\EncryptTools.GcmCli.dll" "%OUT_DIR%\" >nul 2>&1
-copy /Y "%OUT_GCM%\EncryptTools.GcmCli.runtimeconfig.json" "%OUT_DIR%\" >nul 2>&1
-rmdir /s /q "%OUT_GCM%" >nul 2>&1
+echo.
+echo [encryptTools] Publishing GCM CLI...
+dotnet publish "%GCM_PROJ%" ^
+  -c %CONFIG% ^
+  -r %RID% ^
+  -f net8.0 ^
+  --self-contained true ^
+  -o "%GCM_DIR%" ^
+  /p:PublishSingleFile=true ^
+  /p:IncludeNativeLibrariesForSelfExtract=true ^
+  /p:WarningLevel=0 ^
+  /p:NuGetAudit=false ^
+  /p:DebugType=None ^
+  /p:DebugSymbols=false
+if errorlevel 1 goto :fail
+
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-ChildItem -LiteralPath '%CD%\EncryptTools.Desktop\bin\Release\net8.0' -File -Force -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue"
+
+if exist "%OUT_DIR%\encryptTools.zip" del /q "%OUT_DIR%\encryptTools.zip"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory('%OUT_DIR%', '%ZIP_TMP%', [System.IO.Compression.CompressionLevel]::Optimal, $false); Move-Item -LiteralPath '%ZIP_TMP%' -Destination '%OUT_DIR%\encryptTools.zip' -Force } catch { Write-Error $_; exit 1 }"
+if errorlevel 1 goto :fail
+
+if exist "%ISCC%" (
+  echo.
+  echo [encryptTools] Building Windows installer...
+  "%ISCC%" "%CD%\installer\windows\encryptTools.iss"
+  if errorlevel 1 goto :fail
+) else (
+  echo [encryptTools] Inno Setup not found; Windows installer skipped.
+)
 
 echo.
 echo [encryptTools] Done.
-echo Output: "%OUT_DIR%\encryptTools.exe"
-echo GCM helper: "%OUT_DIR%\EncryptTools.GcmCli.dll" (used when .NET 8 installed)
+echo Desktop: "%OUT_DIR%\encryptTools.exe"
+echo Package: "%OUT_DIR%\encryptTools.zip"
+echo CLI:     "%GCM_DIR%\EncryptTools.GcmCli.exe"
+if exist "%OUT_DIR%\encryptTools-setup.exe" echo Installer: "%OUT_DIR%\encryptTools-setup.exe"
 exit /b 0
 
 :fail

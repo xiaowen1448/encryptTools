@@ -2,7 +2,7 @@ using System;
 using System.IO;
 using Avalonia.Controls;
 using Avalonia.Layout;
-using EncryptTools;
+using Avalonia.Media;
 using EncryptTools.Desktop.Ui;
 using EncryptTools.PasswordFile;
 
@@ -15,8 +15,8 @@ public sealed class CreatePasswordFileWindow : Window
     public CreatePasswordFileWindow()
     {
         Title = "创建密码文件";
-        Width = 460;
-        Height = 420;
+        Width = 480;
+        Height = 430;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         CanResize = false;
 
@@ -34,6 +34,7 @@ public sealed class CreatePasswordFileWindow : Window
                 txtPwd1.Text = txtPwd2.Text = pwd;
             }
         }
+
         void ApplyRandName()
         {
             if (chkRandName.IsChecked == true)
@@ -61,15 +62,16 @@ public sealed class CreatePasswordFileWindow : Window
                 _ = Messages.ShowAsync(this, "错误", "密码复杂度不足：至少12位，包含大小写字母、数字、特殊字符。");
                 return;
             }
+
             var name = (txtName.Text ?? "").Trim();
             if (string.IsNullOrWhiteSpace(name))
             {
                 _ = Messages.ShowAsync(this, "错误", "请输入文件名或勾选随机文件名。");
                 return;
             }
-            foreach (var c in Path.GetInvalidFileNameChars())
+            foreach (var character in Path.GetInvalidFileNameChars())
             {
-                if (name.IndexOf(c) >= 0)
+                if (name.IndexOf(character) >= 0)
                 {
                     _ = Messages.ShowAsync(this, "错误", "文件名包含非法字符。");
                     return;
@@ -77,11 +79,12 @@ public sealed class CreatePasswordFileWindow : Window
             }
             if (!name.EndsWith(".pwd", StringComparison.OrdinalIgnoreCase))
                 name += ".pwd";
+
             PasswordFileService.EnsurePwdDirectory();
             var target = Path.Combine(PasswordFileService.GetPwdDirectory(), name);
             try
             {
-                PasswordFileHelper.SavePasswordToFile(p1, target);
+                PasswordFileService.SavePassword(p1, target);
                 Success = true;
                 Close();
             }
@@ -103,15 +106,27 @@ public sealed class CreatePasswordFileWindow : Window
             Spacing = 10,
             Children =
             {
-                chkRandPwd, chkRandName,
+                chkRandPwd,
+                chkRandName,
                 new TextBlock { Text = "输入密码：" },
                 txtPwd1,
                 new TextBlock { Text = "再次输入：" },
                 txtPwd2,
                 new TextBlock { Text = "文件名：" },
                 txtName,
-                new TextBlock { Text = "至少12位，含大小写/数字/符号。保存到程序 pwd 目录。", Opacity = 0.6 },
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { btnSave, btnClose } }
+                new TextBlock
+                {
+                    Text = "密码至少12位。加密时只需选择此 .pwd 文件，请妥善保管密码文件。",
+                    Opacity = 0.6,
+                    TextWrapping = TextWrapping.Wrap
+                },
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Children = { btnSave, btnClose }
+                }
             }
         };
     }

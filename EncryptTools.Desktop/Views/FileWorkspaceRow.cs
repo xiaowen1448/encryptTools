@@ -7,7 +7,7 @@ using EncryptTools;
 
 namespace EncryptTools.Desktop.Views;
 
-/// <summary>文件工作区列表行：与 Windows 版 ListView 列（名称/路径/大小/状态/进度）对齐，并增加「类型」列。</summary>
+/// <summary>文件工作区列表行：名称、路径、大小、类型、状态和进度。</summary>
 public sealed class FileWorkspaceRow : INotifyPropertyChanged
 {
     private static readonly IBrush EncryptProgressBrush = new SolidColorBrush(Color.FromRgb(0xD3, 0x32, 0x2F));

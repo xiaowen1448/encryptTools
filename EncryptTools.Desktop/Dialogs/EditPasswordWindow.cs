@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Media;
 using EncryptTools;
 using EncryptTools.Desktop.Ui;
 using EncryptTools.PasswordFile;
@@ -15,28 +16,46 @@ public sealed class EditPasswordWindow : Window
     public EditPasswordWindow()
     {
         Title = "编辑密码文件";
-        Width = 480;
-        Height = 360;
+        Width = 500;
+        Height = 420;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
-        var cb = new ComboBox { MinWidth = 280 };
-        var txt = new TextBox { AcceptsReturn = true, MinHeight = 120, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var cb = new ComboBox { MinWidth = 300 };
+        var txt = new TextBox
+        {
+            AcceptsReturn = true,
+            MinHeight = 120,
+            TextWrapping = TextWrapping.Wrap
+        };
         var btnDerive = new Button { Content = "系统随机派生", HorizontalAlignment = HorizontalAlignment.Left };
-        var lbl = new TextBlock { Opacity = 0.6 };
+        var lbl = new TextBlock { Opacity = 0.6, TextWrapping = TextWrapping.Wrap };
+        string? loadedPath = null;
 
         PasswordFileService.EnsurePwdDirectory();
-        foreach (var f in PasswordFileService.ListPwdFiles())
-            cb.Items.Add(Path.GetFileName(f));
+        foreach (var file in PasswordFileService.ListPwdFiles())
+            cb.Items.Add(Path.GetFileName(file));
         if (cb.Items.Count > 0)
             cb.SelectedIndex = 0;
 
         void LoadSelected()
         {
-            if (cb.SelectedItem is not string name) return;
+            loadedPath = null;
+            if (cb.SelectedItem is not string name)
+                return;
             var path = Path.Combine(PasswordFileService.GetPwdDirectory(), name);
-            if (!File.Exists(path)) return;
-            try { txt.Text = PasswordFileHelper.LoadPasswordFromFile(path); }
-            catch { txt.Text = ""; }
+            if (!File.Exists(path))
+                return;
+            try
+            {
+                txt.Text = PasswordFileHelper.LoadPasswordFromFile(path);
+                loadedPath = path;
+                lbl.Text = "已加载。";
+            }
+            catch (Exception ex)
+            {
+                txt.Text = "";
+                lbl.Text = ex.Message;
+            }
         }
 
         cb.SelectionChanged += (_, _) => LoadSelected();
@@ -53,19 +72,29 @@ public sealed class EditPasswordWindow : Window
                 _ = Messages.ShowAsync(this, "提示", "请先选择密码文件。");
                 return;
             }
+
             var path = Path.Combine(PasswordFileService.GetPwdDirectory(), name);
-            if (!File.Exists(path)) return;
-            var pwd = txt.Text ?? "";
-            if (!PasswordFileService.ValidateComplexity(pwd))
+            if (!File.Exists(path))
+                return;
+            if (!string.Equals(loadedPath, path, StringComparison.OrdinalIgnoreCase))
+            {
+                _ = Messages.ShowAsync(this, "提示", "请先加载密码文件。");
+                return;
+            }
+
+            var password = txt.Text ?? "";
+            if (!PasswordFileService.ValidateComplexity(password))
             {
                 _ = Messages.ShowAsync(this, "错误", "密码复杂度不足。");
                 return;
             }
+
             try
             {
-                PasswordFileHelper.SavePasswordToFile(pwd, path);
+                PasswordFileService.SavePassword(password, path);
                 Saved = true;
-                lbl.Text = "已保存";
+                loadedPath = path;
+                lbl.Text = "已保存。";
             }
             catch (Exception ex)
             {
@@ -83,11 +112,17 @@ public sealed class EditPasswordWindow : Window
             {
                 new TextBlock { Text = "选择文件：" },
                 cb,
-                new TextBlock { Text = "密码（可修改）：" },
-                txt,
                 btnDerive,
+                new TextBlock { Text = "密码（可编辑）：" },
+                txt,
                 lbl,
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { btnSave, btnClose } }
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Children = { btnSave, btnClose }
+                }
             }
         };
     }

@@ -1,5 +1,6 @@
 using System;
 using Avalonia;
+using EncryptTools.Desktop.Logging;
 
 namespace EncryptTools.Desktop;
 
@@ -8,8 +9,12 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
-        // 在已配置 X11（XWayland）时强制走 X11 后端，避免 Wayland 原生下拖放无法进入应用。
-        if (OperatingSystem.IsLinux())
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            ProgramLog.Write("进程未处理异常: " + e.ExceptionObject);
+
+        // 默认使用 Avalonia 平台检测；需要 XWayland 兼容模式时由用户显式开启。
+        if (OperatingSystem.IsLinux() &&
+            string.Equals(Environment.GetEnvironmentVariable("ENCRYPTTOOLS_FORCE_X11"), "1", StringComparison.OrdinalIgnoreCase))
         {
             var disp = Environment.GetEnvironmentVariable("DISPLAY");
             if (!string.IsNullOrEmpty(disp))

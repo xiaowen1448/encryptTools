@@ -1,72 +1,110 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="EncryptTools.Desktop.WorkspaceMainWindow"
-        Title="encryptTools - 工作区"
+        Title="encryptTools"
         Icon="avares://encryptTools/Assets/app2.png"
-        Width="950" Height="680" MinWidth="900" MinHeight="600"
+        Width="1220" Height="800" MinWidth="1000" MinHeight="680"
         SystemDecorations="None"
-        ExtendClientAreaToDecorationsHint="True"
-        ExtendClientAreaChromeHints="NoChrome" 
-        Background="#F0F0F0">
+        Background="#F3F5F9">
+    <Window.Styles>
+        <Style Selector="Button.nav-item">
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="Height" Value="42" />
+            <Setter Property="Padding" Value="14,0" />
+            <Setter Property="Margin" Value="0,0,0,4" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="#64748B" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.nav-item:pointerover">
+            <Setter Property="Background" Value="#F1F5F9" />
+            <Setter Property="Foreground" Value="#334155" />
+        </Style>
+        <Style Selector="Button.nav-item.active">
+            <Setter Property="Background" Value="#EAF2FF" />
+            <Setter Property="Foreground" Value="#2563EB" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="Button.window-button">
+            <Setter Property="Width" Value="46" />
+            <Setter Property="Height" Value="44" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="#64748B" />
+        </Style>
+        <Style Selector="Button.window-button:pointerover">
+            <Setter Property="Background" Value="#F1F5F9" />
+            <Setter Property="Foreground" Value="#0F172A" />
+        </Style>
+        <Style Selector="Button.window-button.close:pointerover">
+            <Setter Property="Background" Value="#DC2626" />
+            <Setter Property="Foreground" Value="White" />
+        </Style>
+    </Window.Styles>
+
     <DockPanel LastChildFill="True">
-        <!-- 菜单栏：Logo + 菜单 + 窗口按钮 在一行 -->
-        <Grid DockPanel.Dock="Top" Background="#F0F0F0" Height="32" ColumnDefinitions="Auto,*,Auto" Margin="0" PointerPressed="OnTitleBarPointerPressed">
-            <!-- 左: Logo -->
-            <Image Name="LogoImage" Grid.Column="0" Width="22" Height="22" 
-                   Margin="8,0,12,0" VerticalAlignment="Center" Cursor="Hand" />
-            
-            <!-- 中: 菜单栏 -->
-            <Menu Grid.Column="1" VerticalAlignment="Center" Background="Transparent" Padding="0">
-                <MenuItem Header="_文件">
-                    <MenuItem Header="_新建工作区">
-                        <MenuItem Header="文件加密 / 解密" Click="OnMenuNewFile" />
-                        <MenuItem Header="字符串加密 / 解密" Click="OnMenuNewString" />
-                        <MenuItem Header="图片像素化加密 / 解密" Click="OnMenuNewImage" />
-                    </MenuItem>
-                    <MenuItem Header="打开(_O)..." Click="OnMenuOpenWorkspace" />
-                    <MenuItem Header="关闭所有工作区" Click="OnMenuCloseAll" />
-                    <Separator />
-                    <MenuItem Header="退出" Click="OnMenuExit" />
-                </MenuItem>
-                <MenuItem Header="_编辑">
-                    <MenuItem Header="新建密码文件" Click="OnMenuNewPwd" />
-                    <MenuItem Header="密码文件导入" Click="OnMenuImportPwd" />
-                    <MenuItem Header="密码文件编辑" Click="OnMenuEditPwd" />
-                </MenuItem>
-                <MenuItem Header="_帮助">
-                    <MenuItem Header="使用手册" Click="OnMenuHelp" />
-                    <Separator />
-                    <MenuItem Header="关于" Click="OnMenuAbout" />
-                </MenuItem>
-            </Menu>
-            
-            <!-- 右: 窗口控制按钮 -->
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="0" VerticalAlignment="Center">
-                <Button Name="BtnMinimize" Width="46" Height="30" Padding="0" Click="OnBtnMinimize" 
-                        Background="Transparent" BorderThickness="0" ToolTip.Tip="最小化" />
-                <Button Name="BtnMaxRestore" Width="46" Height="30" Padding="0" Click="OnBtnMaxRestore" 
-                        Background="Transparent" BorderThickness="0" ToolTip.Tip="最大化" />
-                <Button Name="BtnClose" Width="46" Height="30" Padding="0" Click="OnBtnClose" 
-                        Background="Transparent" BorderThickness="0" ToolTip.Tip="关闭" />
-            </StackPanel>
+        <Border Name="TitleBarBorder" DockPanel.Dock="Top" Height="44" Background="#FFFFFF"
+                BorderBrush="#E2E8F0" BorderThickness="0,0,0,1"
+                PointerPressed="OnTitleBarPointerPressed"
+                PointerMoved="OnTitleBarPointerMoved"
+                PointerReleased="OnTitleBarPointerReleased"
+                PointerCaptureLost="OnTitleBarPointerCaptureLost">
+            <Grid ColumnDefinitions="Auto,*,Auto" Background="Transparent">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10"
+                            Margin="14,0,20,0" VerticalAlignment="Center">
+                    <Image Name="LogoImage" Width="26" Height="26" VerticalAlignment="Center" />
+                    <TextBlock Text="encryptTools" FontSize="15" FontWeight="SemiBold"
+                               Foreground="#0F172A" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Grid.Column="1" Text="安全文件工作台" FontSize="12"
+                           Foreground="#94A3B8" VerticalAlignment="Center" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Name="BtnMinimize" Classes="window-button" Click="OnBtnMinimize" ToolTip.Tip="最小化" />
+                    <Button Name="BtnMaxRestore" Classes="window-button" Click="OnBtnMaxRestore" ToolTip.Tip="最大化 / 还原" />
+                    <Button Name="BtnClose" Classes="window-button close" Click="OnBtnClose" ToolTip.Tip="关闭" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Grid DockPanel.Dock="Bottom" Height="28" ColumnDefinitions="*,Auto"
+              Margin="14,0" Background="#F3F5F9">
+            <TextBlock Name="StatusLeft" Text="就绪" FontSize="11" Foreground="#64748B"
+                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Column="1" Name="StatusRight" Text="AES-256-GCM · PBKDF2-SHA256 600,000"
+                       FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center" />
         </Grid>
-        
-        <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,Auto" Height="26" Margin="8,4">
-            <TextBlock Name="StatusLeft" VerticalAlignment="Center" />
-            <TextBlock Name="StatusRight" Grid.Column="1" VerticalAlignment="Center"
-                       Text="新建工作区" TextDecorations="Underline" Cursor="Hand"
-                       Opacity="0.85" PointerPressed="OnStatusRightPointerPressed" />
-        </Grid>
-        <Grid RowDefinitions="*,5,200">
-            <TabControl Name="Tabs" Grid.Row="0"
-                        VerticalContentAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                        SelectionChanged="Tabs_OnSelectionChanged" />
-            <GridSplitter Grid.Row="1" Height="5" ResizeDirection="Rows" />
-            <Border Grid.Row="2" MinHeight="100">
-                <ScrollViewer Name="LogScrollHost">
-                    <TextBlock Name="LogPlaceholder" TextWrapping="Wrap" Text="选择工作区后，日志将显示在此区域。" Margin="8" />
-                </ScrollViewer>
+
+        <Grid ColumnDefinitions="210,*">
+            <Border Grid.Column="0" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="0,0,1,0">
+                <DockPanel LastChildFill="True">
+                    <StackPanel DockPanel.Dock="Bottom" Margin="10,10,10,14" Spacing="4">
+                        <Border BorderBrush="#E2E8F0" BorderThickness="0,1,0,0" Margin="0,0,0,10" />
+                        <Button Name="NavHelp" Classes="nav-item" Content="使用帮助" Click="OnMenuHelp" />
+                        <Button Name="NavAbout" Classes="nav-item" Content="关于 encryptTools" Click="OnMenuAbout" />
+                    </StackPanel>
+
+                    <StackPanel Margin="12,18,12,0" Spacing="4">
+                        <TextBlock Text="工作区" FontSize="11" FontWeight="SemiBold"
+                                   Foreground="#94A3B8" Margin="14,0,0,8" />
+                        <Button Name="NavFile" Classes="nav-item" Content="文件加密" />
+                        <Button Name="NavImage" Classes="nav-item" Content="图片加密" />
+
+                        <TextBlock Text="密码文件" FontSize="11" FontWeight="SemiBold"
+                                   Foreground="#94A3B8" Margin="14,22,0,8" />
+                        <Button Name="NavNewPwd" Classes="nav-item" Content="新建密码文件" Click="OnMenuNewPwd" />
+                        <Button Name="NavImportPwd" Classes="nav-item" Content="导入密码文件" Click="OnMenuImportPwd" />
+                        <Button Name="NavEditPwd" Classes="nav-item" Content="编辑密码文件" Click="OnMenuEditPwd" />
+                    </StackPanel>
+                </DockPanel>
             </Border>
+
+            <Grid Grid.Column="1" Background="#F3F5F9">
+                <ContentControl Name="MainContent" Margin="12" />
+            </Grid>
         </Grid>
     </DockPanel>
 </Window>

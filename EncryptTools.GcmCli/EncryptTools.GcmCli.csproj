@@ -6,5 +6,10 @@
     <RootNamespace>EncryptTools.GcmCli</RootNamespace>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\EncryptTools.Core\EncryptTools.Core.csproj" />
+  </ItemGroup>
 </Project>

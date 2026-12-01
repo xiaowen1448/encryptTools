@@ -32,7 +32,7 @@ namespace EncryptTools
         public string RandomFileNameFormat { get; set; } = "hex";  // ← 新增：格式选择 (hex/alphanumeric/guid)
         public CryptoAlgorithm Algorithm { get; set; }
         public required string Password { get; set; }
-        public int Iterations { get; set; } = 200_000;
+        public int Iterations { get; set; } = CryptoService.DefaultIterations;
         public int AesKeySizeBits { get; set; } = 256;
         public required Action<string> Log { get; set; }
     /// <summary>
@@ -78,6 +78,7 @@ namespace EncryptTools
             var files = (await FileDiscoveryService.DiscoverAsync(
                 _options.SourcePath, _options.Recursive, _options.DiscoveryProgress, ct).ConfigureAwait(false)).ToList();
             long totalBytes = files.Sum(f => new FileInfo(f).Length);
+            _options.Log?.Invoke($"加密任务开始: 发现 {files.Count} 个文件，总计 {totalBytes} 字节");
             long processed = 0;
 
             // 单 exe 兼容：选 GCM 时，未装 .NET 8 自动用 CBC；已装 .NET 8 则用 GcmRunner（或本进程 net8）
@@ -140,7 +141,7 @@ namespace EncryptTools
                                 processed += bytes;
                                 int pct = totalBytes == 0 ? 0 : Math.Min(100, (int)((double)processed / totalBytes * 100));
                                 if (pct != lastPct) { lastPct = pct; progress?.Report(pct / 100.0); }
-                            }), ct, _options.PasswordFileHash);
+                            }), ct, _options.PasswordFileHash, _options.Log);
                         }
                     }
                     catch (IOException ioEx) when (IsSharingViolation(ioEx))
@@ -164,7 +165,7 @@ namespace EncryptTools
                                     processed += bytes;
                                     int pct = totalBytes == 0 ? 0 : Math.Min(100, (int)((double)processed / totalBytes * 100));
                                     if (pct != lastPctRetry) { lastPctRetry = pct; progress?.Report(pct / 100.0); }
-                                }), ct, _options.PasswordFileHash);
+                                }), ct, _options.PasswordFileHash, _options.Log);
                             }
                         }
                         else
@@ -202,6 +203,7 @@ namespace EncryptTools
                     try { _options.FileProgress?.Invoke(processedFiles, totalFiles); } catch { }
                 }
             }
+            _options.Log?.Invoke($"加密任务结束: 已处理 {processedFiles}/{totalFiles} 个文件");
         }
 
         public async Task DecryptAsync(IProgress<double> progress, CancellationToken ct)
@@ -213,6 +215,7 @@ namespace EncryptTools
                 .ToList();
 
             long totalBytes = files.Sum(f => new FileInfo(f).Length);
+            _options.Log?.Invoke($"解密任务开始: 发现 {files.Count} 个文件，总计 {totalBytes} 字节");
             long processed = 0;
 
             long totalFiles = files.Count;
@@ -292,7 +295,7 @@ namespace EncryptTools
                                 processed += bytes;
                                 int pct = totalBytes == 0 ? 0 : Math.Min(100, (int)((double)processed / totalBytes * 100));
                                 if (pct != lastPct) { lastPct = pct; progress?.Report(pct / 100.0); }
-                            }), ct, _options.PasswordFileHash);
+                            }), ct, _options.PasswordFileHash, _options.Log);
                         }
                     }
                     catch (IOException ioEx) when (IsSharingViolation(ioEx))
@@ -305,7 +308,7 @@ namespace EncryptTools
                                 processed += bytes;
                                 int pct = totalBytes == 0 ? 0 : Math.Min(100, (int)((double)processed / totalBytes * 100));
                                 if (pct != lastPctRetry) { lastPctRetry = pct; progress?.Report(pct / 100.0); }
-                            }), ct, _options.PasswordFileHash);
+                            }), ct, _options.PasswordFileHash, _options.Log);
                         }
                         else
                         {
@@ -422,6 +425,7 @@ namespace EncryptTools
                     try { _options.FileProgress?.Invoke(processedFiles, totalFiles); } catch { }
                 }
             }
+            _options.Log?.Invoke($"解密任务结束: 已处理 {processedFiles}/{totalFiles} 个文件");
         }
 
         [Obsolete("Use FileDiscoveryService.DiscoverAsync so directory IO does not block the UI thread.")]

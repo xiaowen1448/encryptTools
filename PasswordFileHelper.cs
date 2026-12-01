@@ -1,47 +1,76 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 
 namespace EncryptTools
 {
-    internal static class PasswordFileHelper
+    public static class PasswordFileHelper
     {
-        private const byte FormatGcm = 0x01;
-        private const byte FormatCbc = 0x02;
+        private static readonly byte[] FormatMagicV4 = Encoding.ASCII.GetBytes("WXPWD004");
+        private static readonly byte[] FormatMagicV3 = Encoding.ASCII.GetBytes("WXPWD003");
+        private const int SaltSize = 16;
+        private const int NonceSize = 12;
+        private const int TagSize = 16;
+        private const int KeySize = 32;
+        private const byte LegacyFormatGcm = 0x01;
+        private const byte LegacyFormatCbc = 0x02;
 
-        /// <summary>
-        /// 与旧版程序兼容：
-        /// - 旧版保存逻辑为：Key(32)+Nonce(12)+Tag(16)+Ciphertext（AES-GCM，且不写格式字节）
-        /// - net48 进程内无 AesGcm 时，若本机已安装 .NET 8，则通过 GcmCli 生成/解析该格式
-        /// </summary>
         public static void SavePasswordToFile(string password, string filePath)
         {
-            if (string.IsNullOrWhiteSpace(password)) throw new ArgumentException("password is empty", nameof(password));
-            if (string.IsNullOrWhiteSpace(filePath)) throw new ArgumentException("filePath is empty", nameof(filePath));
+            if (string.IsNullOrWhiteSpace(password))
+                throw new ArgumentException("password is empty", nameof(password));
+            if (string.IsNullOrWhiteSpace(filePath))
+                throw new ArgumentException("filePath is empty", nameof(filePath));
 
-            // 兼容性优先：统一保存为 CBC（带格式字节 0x02）。
-            // 这样在 net461/net48/无 .NET8 的环境里也能直接读取，不依赖 EncryptTools.GcmCli.dll。
-            SavePasswordToFileCbcWithFormat(password, filePath);
-        }
-
-        /// <summary>
-        /// 封装为可运行 exe 时使用：若当前 .pwd 为 GCM/旧版格式，则就地改写为带 0x02 的 AES-CBC 格式。
-        /// 便于目标机在仅 net48、未装 .NET 8 时也能用托管代码解密密码文件；若已是 CBC 格式则不变。
-        /// 改写后需重新计算文件字节 SHA256 再写入加密包头（调用方在改写之后取哈希）。
-        /// </summary>
-        /// <returns>true 表示已升级为 CBC；false 表示无需改动或升级失败。</returns>
-        public static bool EnsurePwdFileCbcForPortableExe(string? pwdFilePath)
-        {
-            if (string.IsNullOrWhiteSpace(pwdFilePath) || !File.Exists(pwdFilePath)) return false;
-            byte[] data;
-            try { data = File.ReadAllBytes(pwdFilePath); } catch { return false; }
-            if (data.Length >= 1 && data[0] == FormatCbc) return false;
+            byte[] key = RandomBytes(KeySize);
+            byte[] nonce = RandomBytes(NonceSize);
+            byte[] tag = new byte[TagSize];
+            byte[] passwordBytes = Encoding.UTF8.GetBytes(password);
+            byte[] ciphertext = new byte[passwordBytes.Length];
+            string tempPath = filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                string plain = LoadPasswordFromFile(pwdFilePath);
-                SavePasswordToFile(plain, pwdFilePath);
-                return true;
+                using var aes = new AesGcm(key, TagSize);
+                aes.Encrypt(nonce, passwordBytes, ciphertext, tag, FormatMagicV4);
+
+                using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    stream.Write(FormatMagicV4);
+                    stream.Write(key);
+                    stream.Write(nonce);
+                    stream.Write(tag);
+                    stream.Write(ciphertext);
+                    stream.Flush(flushToDisk: true);
+                }
+                File.Move(tempPath, filePath, overwrite: true);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(key);
+                CryptographicOperations.ZeroMemory(passwordBytes);
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            }
+        }
+
+        public static string LoadPasswordFromFile(string filePath, string? masterPassword = null)
+        {
+            byte[] data = File.ReadAllBytes(filePath);
+            if (StartsWith(data, FormatMagicV4))
+                return LoadV4(data);
+            if (StartsWith(data, FormatMagicV3))
+                return LoadV3(data, masterPassword);
+            return LoadLegacy(data);
+        }
+
+        public static bool RequiresMasterPassword(string filePath)
+        {
+            try
+            {
+                using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, FormatMagicV3.Length);
+                byte[] magic = new byte[FormatMagicV3.Length];
+                return stream.Read(magic) == magic.Length && StartsWith(magic, FormatMagicV3);
             }
             catch
             {
@@ -49,140 +78,147 @@ namespace EncryptTools
             }
         }
 
-        public static string LoadPasswordFromFile(string filePath)
+        private static string LoadV4(byte[] data)
         {
-            // 为了同时兼容“带格式字节”和“旧版无格式字节”，这里统一按字节数组解析
-            var data = File.ReadAllBytes(filePath);
-            if (data.Length < 2) throw new InvalidDataException("密码文件格式不正确");
+            int minimumSize = FormatMagicV4.Length + KeySize + NonceSize + TagSize;
+            if (data.Length <= minimumSize)
+                throw new InvalidDataException("密码文件格式不正确。");
 
-            byte first = data[0];
-
-            // 带格式字节：0x02 CBC
-            if (first == FormatCbc)
+            byte[] key = data.AsSpan(FormatMagicV4.Length, KeySize).ToArray();
+            byte[] nonce = data.AsSpan(FormatMagicV4.Length + KeySize, NonceSize).ToArray();
+            byte[] tag = data.AsSpan(FormatMagicV4.Length + KeySize + NonceSize, TagSize).ToArray();
+            byte[] ciphertext = data.AsSpan(minimumSize).ToArray();
+            byte[] plaintext = new byte[ciphertext.Length];
+            try
             {
-                if (data.Length < 1 + 32 + 16) throw new InvalidDataException("密码文件格式不正确");
-                var key = new byte[32];
-                var iv = new byte[16];
-                Buffer.BlockCopy(data, 1, key, 0, 32);
-                Buffer.BlockCopy(data, 1 + 32, iv, 0, 16);
-                int cipherLen = data.Length - (1 + 32 + 16);
-                if (cipherLen <= 0) throw new InvalidDataException("密码文件格式不正确");
-                var ciphertext = new byte[cipherLen];
-                Buffer.BlockCopy(data, 1 + 32 + 16, ciphertext, 0, cipherLen);
-                using (var aes = Aes.Create())
-                {
-                    aes.Key = key;
-                    aes.IV = iv;
-                    using (var dec = aes.CreateDecryptor())
-                    {
-                        var plaintext = dec.TransformFinalBlock(ciphertext, 0, ciphertext.Length);
-                        return Encoding.UTF8.GetString(plaintext);
-                    }
-                }
-            }
-
-            // 带格式字节：0x01 GCM
-            if (first == FormatGcm)
-            {
-#if NET46 || NET48
-                // 由 GcmCli 解密，避免当前进程缺少 AesGcm。
-                // 若环境无法执行 GcmCli，则抛出明确提示。
-                string pwd = GcmRunner.DecryptPasswordFile(filePath);
-                if (!string.IsNullOrEmpty(pwd))
-                    return pwd;
-                throw new NotSupportedException("此密码文件为 GCM 格式：需要可执行 EncryptTools.GcmCli.dll（dotnet 运行时环境）。");
-#else
-                if (data.Length < 1 + 32 + 12 + 16) throw new InvalidDataException("密码文件格式不正确");
-                var key = new byte[32];
-                var nonce = new byte[12];
-                var tag = new byte[16];
-                Buffer.BlockCopy(data, 1, key, 0, 32);
-                Buffer.BlockCopy(data, 1 + 32, nonce, 0, 12);
-                Buffer.BlockCopy(data, 1 + 32 + 12, tag, 0, 16);
-                int cipherLen = data.Length - (1 + 32 + 12 + 16);
-                if (cipherLen < 0) throw new InvalidDataException("密码文件格式不正确");
-                var ciphertext = new byte[cipherLen];
-                Buffer.BlockCopy(data, 1 + 32 + 12 + 16, ciphertext, 0, cipherLen);
-                var plaintext = new byte[cipherLen];
-                using (var aesGcm = new AesGcm(key, 16))
-                    aesGcm.Decrypt(nonce, ciphertext, tag, plaintext);
+                using var aes = new AesGcm(key, TagSize);
+                aes.Decrypt(nonce, ciphertext, tag, plaintext, FormatMagicV4);
                 return Encoding.UTF8.GetString(plaintext);
-#endif
             }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(key);
+                CryptographicOperations.ZeroMemory(plaintext);
+            }
+        }
 
-            // 旧版（你贴的逻辑）：无格式字节，Key(32)+Nonce(12)+Tag(16)+Ciphertext（AES-GCM）
+        private static string LoadV3(byte[] data, string? masterPassword)
+        {
+            int headerSize = FormatMagicV3.Length + sizeof(int) + sizeof(int) + SaltSize;
+            int minimumSize = headerSize + NonceSize + TagSize;
+            if (data.Length <= minimumSize)
+                throw new InvalidDataException("密码文件格式不正确。");
+            if (string.IsNullOrEmpty(masterPassword))
+                throw new InvalidDataException("旧版主密码保护文件需要主密码，请使用命令行工具迁移。");
+
+            int iterations = BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(FormatMagicV3.Length));
+            int saltLength = BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(FormatMagicV3.Length + sizeof(int)));
+            if (iterations is < 100_000 or > 10_000_000 || saltLength != SaltSize)
+                throw new InvalidDataException("密码文件参数无效。");
+
+            byte[] salt = data.AsSpan(FormatMagicV3.Length + sizeof(int) + sizeof(int), SaltSize).ToArray();
+            byte[] nonce = data.AsSpan(headerSize, NonceSize).ToArray();
+            byte[] tag = data.AsSpan(headerSize + NonceSize, TagSize).ToArray();
+            byte[] ciphertext = data.AsSpan(headerSize + NonceSize + TagSize).ToArray();
+            byte[] plaintext = new byte[ciphertext.Length];
+            byte[] key = DeriveKey(masterPassword, salt, iterations, KeySize);
+            try
+            {
+                using var aes = new AesGcm(key, TagSize);
+                aes.Decrypt(nonce, ciphertext, tag, plaintext, data.AsSpan(0, headerSize));
+                return Encoding.UTF8.GetString(plaintext);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(key);
+                CryptographicOperations.ZeroMemory(plaintext);
+            }
+        }
+
+        private static string LoadLegacy(byte[] data)
+        {
+            if (data.Length < 2)
+                throw new InvalidDataException("密码文件格式不正确。");
+            if (data[0] == LegacyFormatCbc)
+                return LoadLegacyCbc(data);
+            if (data[0] == LegacyFormatGcm)
+                return LoadLegacyGcm(data, 1);
             if (data.Length >= 60)
-            {
-#if NET46 || NET48
-                string pwd = GcmRunner.DecryptPasswordFile(filePath);
-                if (!string.IsNullOrEmpty(pwd))
-                    return pwd;
-                throw new NotSupportedException("此密码文件为旧版 GCM 格式：需要可执行 EncryptTools.GcmCli.dll（dotnet 运行时环境）。");
-#else
-                var key = new byte[32];
-                var nonce = new byte[12];
-                var tag = new byte[16];
-                Buffer.BlockCopy(data, 0, key, 0, 32);
-                Buffer.BlockCopy(data, 32, nonce, 0, 12);
-                Buffer.BlockCopy(data, 44, tag, 0, 16);
-                int cipherLen = data.Length - 60;
-                var ciphertext = new byte[cipherLen];
-                Buffer.BlockCopy(data, 60, ciphertext, 0, cipherLen);
-                var plaintext = new byte[cipherLen];
-                using (var aesGcm = new AesGcm(key, 16))
-                    aesGcm.Decrypt(nonce, ciphertext, tag, plaintext);
-                return Encoding.UTF8.GetString(plaintext);
-#endif
-            }
-
-            // 其它情况视为损坏或不支持
-            throw new InvalidDataException("密码文件格式不正确");
+                return LoadLegacyGcm(data, 0);
+            throw new InvalidDataException("密码文件格式不正确。");
         }
 
-#if !(NET46 || NET48)
-        private static void SavePasswordToFileLegacyGcmNoFormat(string password, string filePath)
+        private static string LoadLegacyCbc(byte[] data)
         {
-            var key = new byte[32];
-            Compat.RngFill(key);
-            var nonce = new byte[12];
-            Compat.RngFill(nonce);
-            var passwordBytes = Encoding.UTF8.GetBytes(password);
-            var ciphertext = new byte[passwordBytes.Length];
-            var tag = new byte[16];
-            using (var aesGcm = new AesGcm(key, 16))
-                aesGcm.Encrypt(nonce, passwordBytes, ciphertext, tag);
-            using (var fs = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None))
-            {
-                fs.Write(key, 0, 32);
-                fs.Write(nonce, 0, 12);
-                fs.Write(tag, 0, 16);
-                fs.Write(ciphertext, 0, ciphertext.Length);
-            }
-        }
-#endif
+            const int prefixSize = 1 + KeySize + 16;
+            if (data.Length <= prefixSize)
+                throw new InvalidDataException("密码文件格式不正确。");
 
-        private static void SavePasswordToFileCbcWithFormat(string password, string filePath)
-        {
-            var key = new byte[32];
-            Compat.RngFill(key);
-            using (var aes = Aes.Create())
+            byte[] key = data.AsSpan(1, KeySize).ToArray();
+            byte[] iv = data.AsSpan(1 + KeySize, 16).ToArray();
+            byte[] ciphertext = data.AsSpan(prefixSize).ToArray();
+            try
             {
+                using var aes = Aes.Create();
                 aes.Key = key;
-                aes.GenerateIV();
-                var iv = aes.IV;
-                var passwordBytes = Encoding.UTF8.GetBytes(password);
-                byte[] ciphertext;
-                using (var enc = aes.CreateEncryptor())
-                    ciphertext = enc.TransformFinalBlock(passwordBytes, 0, passwordBytes.Length);
-                using (var fs = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None))
+                aes.IV = iv;
+                using var decryptor = aes.CreateDecryptor();
+                byte[] plaintext = decryptor.TransformFinalBlock(ciphertext, 0, ciphertext.Length);
+                try
                 {
-                    fs.WriteByte(FormatCbc);
-                    fs.Write(key, 0, 32);
-                    fs.Write(iv, 0, 16);
-                    fs.Write(ciphertext, 0, ciphertext.Length);
+                    return Encoding.UTF8.GetString(plaintext);
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(plaintext);
                 }
             }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(key);
+            }
+        }
+
+        private static string LoadLegacyGcm(byte[] data, int prefixSize)
+        {
+            int minimumSize = prefixSize + KeySize + NonceSize + TagSize;
+            if (data.Length < minimumSize)
+                throw new InvalidDataException("密码文件格式不正确。");
+
+            byte[] key = data.AsSpan(prefixSize, KeySize).ToArray();
+            byte[] nonce = data.AsSpan(prefixSize + KeySize, NonceSize).ToArray();
+            byte[] tag = data.AsSpan(prefixSize + KeySize + NonceSize, TagSize).ToArray();
+            byte[] ciphertext = data.AsSpan(minimumSize).ToArray();
+            byte[] plaintext = new byte[ciphertext.Length];
+            try
+            {
+                using var aes = new AesGcm(key, TagSize);
+                aes.Decrypt(nonce, ciphertext, tag, plaintext);
+                return Encoding.UTF8.GetString(plaintext);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(key);
+                CryptographicOperations.ZeroMemory(plaintext);
+            }
+        }
+
+        private static byte[] DeriveKey(string password, byte[] salt, int iterations, int length)
+        {
+            using var kdf = new Rfc2898DeriveBytes(password, salt, iterations, HashAlgorithmName.SHA256);
+            return kdf.GetBytes(length);
+        }
+
+        private static byte[] RandomBytes(int length)
+        {
+            byte[] data = new byte[length];
+            Compat.RngFill(data);
+            return data;
+        }
+
+        private static bool StartsWith(byte[] data, byte[] prefix)
+        {
+            return data.Length >= prefix.Length && data.AsSpan(0, prefix.Length).SequenceEqual(prefix);
         }
     }
 }
-

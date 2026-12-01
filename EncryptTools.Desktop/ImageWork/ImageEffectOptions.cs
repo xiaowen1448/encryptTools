@@ -1,6 +1,6 @@
 namespace EncryptTools.Desktop.ImageWork;
 
-/// <summary>与 Windows 版 ImageWorkspacePanel 中 JSON 序列化字段一致。</summary>
+/// <summary>图片加密参数与元数据侧车文件的序列化契约。</summary>
 public enum ImageMode
 {
     Mosaic = 0,
@@ -15,7 +15,7 @@ public sealed class ImageEffectOptions
     public int Version { get; set; } = 1;
     public ImageMode Mode { get; set; }
     public int BlockSize { get; set; } = 16;
-    public int Iterations { get; set; } = 200_000;
+        public int Iterations { get; set; } = CryptoService.DefaultIterations;
     public string SaltBase64 { get; set; } = "";
     public string? PasswordFileName { get; set; }
     public bool PixelationEnabled { get; set; }
