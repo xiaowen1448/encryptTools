@@ -244,6 +244,6 @@ public partial class WorkspaceMainWindow : Window
         await Messages.ShowAsync(
             this,
             "关于",
-            "encryptTools\n\n跨平台安全文件工作区\nAvalonia · .NET 8 · AES-256-GCM\n\n支持 Windows、Ubuntu / Linux 与 macOS。");
+            "encryptTools 4.5.1\n\n跨平台安全文件工作区\nAvalonia · .NET 8 · AES-256-GCM\n\n支持 Windows、Ubuntu / Linux 与 macOS。");
     }
 }

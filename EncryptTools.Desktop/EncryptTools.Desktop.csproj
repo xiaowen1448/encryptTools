@@ -4,6 +4,7 @@
     <TargetFramework>net8.0</TargetFramework>
     <RootNamespace>EncryptTools.Desktop</RootNamespace>
     <AssemblyName>encryptTools</AssemblyName>
+    <Version>4.5.1</Version>
     <Nullable>enable</Nullable>
     <LangVersion>11</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>

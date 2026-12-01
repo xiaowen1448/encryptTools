@@ -84,7 +84,7 @@
                     <StackPanel DockPanel.Dock="Bottom" Margin="10,10,10,14" Spacing="4">
                         <Border BorderBrush="#E2E8F0" BorderThickness="0,1,0,0" Margin="0,0,0,10" />
                         <Button Name="NavHelp" Classes="nav-item" Content="使用帮助" Click="OnMenuHelp" />
-                        <Button Name="NavAbout" Classes="nav-item" Content="关于 encryptTools" Click="OnMenuAbout" />
+                        <Button Name="NavAbout" Classes="nav-item" Content="关于 encryptTools 4.5.1" Click="OnMenuAbout" />
                     </StackPanel>
 
                     <StackPanel Margin="12,18,12,0" Spacing="4">

@@ -223,7 +223,6 @@ namespace EncryptTools
 
             long totalBytes = files.Sum(f => new FileInfo(f).Length);
             _options.Log?.Invoke($"解密任务开始: 发现 {files.Count} 个文件，总计 {totalBytes} 字节");
-            long processed = 0;
 
             long totalFiles = files.Count;
             long processedFiles = 0;
@@ -244,6 +243,7 @@ namespace EncryptTools
                         decryptInput = payloadTemp;
                         _options.Log?.Invoke($"识别到加密 EXE 载荷: {file}");
                     }
+                    var currentFileLength = new FileInfo(decryptInput).Length;
                     try
                     {
                         CryptoService.PeekEncryptedFileInfo(decryptInput);
@@ -282,14 +282,12 @@ namespace EncryptTools
 
                         if (peekAlg == CryptoAlgorithm.AesGcm && !RuntimeHelper.IsNet8OrHigher && RuntimeHelper.IsNet8InstalledOnMachine)
                         {
-                            long decFileLen = new FileInfo(decryptInput).Length;
-                            IProgress<double> gcmDecProgress = progress == null ? null : new GcmToOverallProgress(progress, () => processed, totalBytes, decFileLen);
+                            IProgress<double> gcmDecProgress = progress == null ? null : new GcmToOverallProgress(progress, () => decryptedFiles, totalFiles, 1);
                             bool ok = await GcmRunner.DecryptAsync(decryptInput, tmpOutFile, _options.Password, gcmDecProgress, _options.Log, ct).ConfigureAwait(false);
                             if (ok)
                             {
                                 result = new CryptoService.DecryptResult { OriginalFileName = peekedOriginalName };
                                 usedGcmRunner = true;
-                                processed += decFileLen;
                             }
                             else
                             {
@@ -309,8 +307,9 @@ namespace EncryptTools
                             int lastPct = -1;
                             result = await _crypto.DecryptFileAsync(decryptInput, tmpOutFile, _options.Password, new Progress<long>(bytes =>
                             {
-                                processed += bytes;
-                                int pct = totalBytes == 0 ? 0 : Math.Min(100, (int)((double)processed / totalBytes * 100));
+                                var fileFraction = currentFileLength <= 0 ? 1 : Math.Clamp((double)bytes / currentFileLength, 0, 1);
+                                var overall = totalFiles <= 0 ? 1 : (decryptedFiles + fileFraction) / totalFiles;
+                                int pct = Math.Min(100, (int)(overall * 100));
                                 if (pct != lastPct) { lastPct = pct; progress?.Report(pct / 100.0); }
                             }), ct, _options.PasswordFileHash, _options.Log);
                         }
@@ -322,8 +321,9 @@ namespace EncryptTools
                             int lastPctRetry = -1;
                             result = await _crypto.DecryptFileAsync(decryptInput, tmpOutFile, _options.Password, new Progress<long>(bytes =>
                             {
-                                processed += bytes;
-                                int pct = totalBytes == 0 ? 0 : Math.Min(100, (int)((double)processed / totalBytes * 100));
+                                var fileFraction = currentFileLength <= 0 ? 1 : Math.Clamp((double)bytes / currentFileLength, 0, 1);
+                                var overall = totalFiles <= 0 ? 1 : (decryptedFiles + fileFraction) / totalFiles;
+                                int pct = Math.Min(100, (int)(overall * 100));
                                 if (pct != lastPctRetry) { lastPctRetry = pct; progress?.Report(pct / 100.0); }
                             }), ct, _options.PasswordFileHash, _options.Log);
                         }
@@ -408,6 +408,8 @@ namespace EncryptTools
                     catch { /* ignore */ }
                     decryptedFiles++;
                     LastDecryptedFileCount = decryptedFiles;
+                    if (totalFiles > 0)
+                        progress?.Report(Math.Min(1.0, (double)decryptedFiles / totalFiles));
 
                     if (_options.InPlace)
                     {
