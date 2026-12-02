@@ -484,5 +484,5 @@ void MainWindow::showHelp() {
 
 void MainWindow::showAbout() {
   QMessageBox::about(this, "关于",
-    "encryptTools 4.5.1\n\n跨平台安全文件工作台\nQt 6 · OpenSSL · AES-256-GCM\n\n支持 Windows、Ubuntu / Linux 与 macOS。");
+    "encryptTools 4.5.2\n\n跨平台安全文件工作台\nQt 6 · OpenSSL · AES-256-GCM\n\n支持 Windows、Ubuntu / Linux 与 macOS。");
 }

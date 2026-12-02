@@ -1,6 +1,6 @@
 #define MyAppName "encryptTools"
 #ifndef MyAppVersion
-  #define MyAppVersion "4.5.1"
+  #define MyAppVersion "4.5.2"
 #endif
 #define MyAppPublisher "xiaowen1448"
 #define MyAppExeName "encryptTools.exe"
