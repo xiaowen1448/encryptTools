@@ -240,9 +240,9 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   auto* horizontalHeader = table_->horizontalHeader();
   horizontalHeader->setTextElideMode(Qt::ElideNone);
   horizontalHeader->setFixedHeight(34);
-  horizontalHeader->setMinimumSectionSize(40);
+  horizontalHeader->setMinimumSectionSize(80);
   horizontalHeader->setSectionResizeMode(0, QHeaderView::Interactive);
-  horizontalHeader->setSectionResizeMode(1, QHeaderView::Stretch);
+  horizontalHeader->setSectionResizeMode(1, QHeaderView::Interactive);
   horizontalHeader->setSectionResizeMode(2, QHeaderView::Interactive);
   horizontalHeader->setSectionResizeMode(3, QHeaderView::Interactive);
   horizontalHeader->setSectionResizeMode(4, QHeaderView::Fixed);
@@ -253,29 +253,7 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   table_->setWordWrap(false);
   table_->setAlternatingRowColors(true);
   table_->setTextElideMode(Qt::ElideRight);
-  table_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  connect(horizontalHeader, &QHeaderView::sectionResized, this,
-      [this, horizontalHeader](int index, int, int newSize) {
-    if (index == 4 || newSize <= 0) return;
-    int totalWidth = 0;
-    for (int column = 0; column < table_->columnCount(); ++column)
-      totalWidth += horizontalHeader->sectionSize(column);
-    const int viewportWidth = table_->viewport()->width();
-    if (totalWidth <= viewportWidth) return;
-    int excess = totalWidth - viewportWidth;
-    const QSignalBlocker blocker(horizontalHeader);
-    if (index != 1) {
-      const int pathWidth = horizontalHeader->sectionSize(1);
-      const int pathTarget = qMax(horizontalHeader->minimumSectionSize(), pathWidth - excess);
-      horizontalHeader->resizeSection(1, pathTarget);
-      excess -= pathWidth - pathTarget;
-    }
-    if (excess > 0) {
-      const int targetWidth = qMax(horizontalHeader->minimumSectionSize(),
-          horizontalHeader->sectionSize(index) - excess);
-      horizontalHeader->resizeSection(index, targetWidth);
-    }
-  });
+  table_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
   table_->setStyleSheet(
     "QTableWidget { outline: 0; border: 1px solid #e2e8f0; }"
     "QTableWidget { alternate-background-color: #fafafa; }"
@@ -553,9 +531,10 @@ void FileWorkspace::fitColumnsToViewport() {
     header->resizeSection(1, header->sectionSize(1) + viewportWidth - totalWidth);
     return;
   }
+  const int minimumWidth = qMax(header->minimumSectionSize(), 100);
   int excess = totalWidth - viewportWidth;
   const int pathWidth = header->sectionSize(1);
-  const int pathTarget = qMax(header->minimumSectionSize(), pathWidth - excess);
+  const int pathTarget = qMax(minimumWidth, pathWidth - excess);
   header->resizeSection(1, pathTarget);
   excess -= pathWidth - pathTarget;
   for (int column = table_->columnCount() - 1; column >= 0 && excess > 0; --column) {
