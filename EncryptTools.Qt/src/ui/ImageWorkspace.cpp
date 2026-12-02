@@ -1,0 +1,625 @@
+#include "ImageWorkspace.h"
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDir>
+#include <QDirIterator>
+#include <QFileDialog>
+#include <QFile>
+#include <QFileInfo>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QIcon>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListView>
+#include <QModelIndex>
+#include <QMessageBox>
+#include <QPainter>
+#include <QPushButton>
+#include <QPaintEvent>
+#include <QScrollArea>
+#include <QSplitter>
+#include <QStyleOptionComboBox>
+#include <QStylePainter>
+#include <QStyleOptionViewItem>
+#include <QStyledItemDelegate>
+#include <QTabWidget>
+#include <QTextEdit>
+#include <QVBoxLayout>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QMimeData>
+#include <QUrl>
+#include <QThreadPool>
+
+#include <stdexcept>
+
+#include "core/AppPaths.h"
+#include "core/CryptoUtils.h"
+#include "core/Logger.h"
+#include "core/PasswordService.h"
+
+namespace {
+constexpr int IconThumbnailRole = Qt::UserRole + 1;
+
+class PopupResizeFilter : public QObject {
+public:
+  PopupResizeFilter(QWidget* popup, QAbstractItemView* view, QWidget* mainWindow, QObject* parent)
+    : QObject(parent), popup_(popup), view_(view), mainWindow_(mainWindow) {}
+
+protected:
+  bool eventFilter(QObject* watched, QEvent* event) override {
+    auto* widget = qobject_cast<QWidget*>(watched);
+    if (!widget || widget->window() != popup_) return false;
+    switch (event->type()) {
+      case QEvent::MouseMove: {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        if (resizing_) {
+          const int delta = mouse->globalPosition().toPoint().y() - startPosition_.y();
+          const int maxHeight = qMax(80, qMin(mainWindow_->height(),
+              mainWindow_->frameGeometry().bottom() - popup_->y()));
+          const int height = qBound(80, startHeight_ + delta, maxHeight);
+          popup_->resize(popup_->width(), height);
+          view_->setMinimumHeight(qMax(40, height - 4));
+          view_->setMaximumHeight(qMax(40, height - 4));
+          return true;
+        }
+        const QPoint position = widget->mapTo(popup_, mouse->position().toPoint());
+        if (position.y() >= popup_->height() - 6) QApplication::setOverrideCursor(Qt::SizeVerCursor);
+        else if (QApplication::overrideCursor()) QApplication::restoreOverrideCursor();
+        break;
+      }
+      case QEvent::MouseButtonPress: {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        if (mouse->button() != Qt::LeftButton) break;
+        const QPoint position = widget->mapTo(popup_, mouse->position().toPoint());
+        if (position.y() < popup_->height() - 6) break;
+        resizing_ = true;
+        startPosition_ = mouse->globalPosition().toPoint();
+        startHeight_ = popup_->height();
+        QApplication::setOverrideCursor(Qt::SizeVerCursor);
+        return true;
+      }
+      case QEvent::MouseButtonRelease:
+        if (resizing_) {
+          resizing_ = false;
+          if (QApplication::overrideCursor()) QApplication::restoreOverrideCursor();
+          return true;
+        }
+        break;
+      case QEvent::Leave:
+      case QEvent::Hide:
+        if (!resizing_ && QApplication::overrideCursor()) QApplication::restoreOverrideCursor();
+        break;
+      default:
+        break;
+    }
+    return false;
+  }
+
+private:
+  QWidget* popup_ = nullptr;
+  QAbstractItemView* view_ = nullptr;
+  QWidget* mainWindow_ = nullptr;
+  bool resizing_ = false;
+  int startHeight_ = 0;
+  QPoint startPosition_;
+};
+
+class IconPreviewComboBox : public QComboBox {
+public:
+  using QComboBox::QComboBox;
+
+protected:
+  void paintEvent(QPaintEvent*) override {
+    QStyleOptionComboBox option;
+    initStyleOption(&option);
+    option.subControls &= ~QStyle::SC_ComboBoxArrow;
+    QStylePainter painter(this);
+    style()->drawComplexControl(QStyle::CC_ComboBox, &option, &painter, this);
+
+    const QModelIndex index = model()->index(currentIndex(), 0);
+    const QPixmap thumbnail = index.data(IconThumbnailRole).value<QPixmap>();
+    const QRect content = contentsRect().adjusted(4, 4, -4, -4);
+    if (!thumbnail.isNull()) {
+      const int side = qMax(16, qMin(content.width(), content.height()));
+      const QRect target(content.center().x() - side / 2, content.center().y() - side / 2, side, side);
+      painter.drawPixmap(target, thumbnail);
+    } else {
+      painter.setPen(palette().color(QPalette::Text));
+      painter.drawText(content, Qt::AlignCenter, "请选择");
+    }
+  }
+
+  void mousePressEvent(QMouseEvent* event) override {
+    if (event->button() == Qt::LeftButton) {
+      showPopup();
+      event->accept();
+      return;
+    }
+    QComboBox::mousePressEvent(event);
+  }
+
+  void showPopup() override {
+    const int availableHeight = window()->frameGeometry().bottom() - mapToGlobal(QPoint(0, height())).y();
+    const int columns = qMax(1, (view()->minimumWidth() - 12) / 56);
+    const int rows = qCeil(static_cast<double>(count()) / columns);
+    const int contentHeight = qMin(rows, 2) * 56 + 12;
+    const int popupHeight = qBound(48, qMin(contentHeight, availableHeight - 8), 240);
+    view()->setMinimumHeight(popupHeight);
+    view()->setMaximumHeight(popupHeight);
+    QComboBox::showPopup();
+
+    QWidget* popup = view()->window();
+    const QRect bounds = window()->frameGeometry();
+    const int width = qMin(qMax(view()->minimumWidth(), this->width()), bounds.width() - 4);
+    const int height = popupHeight + 4;
+    const QPoint below = mapToGlobal(QPoint(0, this->height()));
+    int x = qBound(bounds.left() + 2, below.x(), qMax(bounds.left() + 2, bounds.right() - width - 2));
+    int y = below.y();
+    if (y + height > bounds.bottom()) y = mapToGlobal(QPoint(0, 0)).y() - height;
+    y = qBound(bounds.top() + 2, y, qMax(bounds.top() + 2, bounds.bottom() - height - 2));
+    popup->setGeometry(QRect(QPoint(x, y), QSize(width, height)));
+    delete popupResizeFilter_;
+    popupResizeFilter_ = new PopupResizeFilter(popup, view(), window(), this);
+    qApp->installEventFilter(popupResizeFilter_);
+  }
+
+private:
+  PopupResizeFilter* popupResizeFilter_ = nullptr;
+};
+
+class IconPreviewDelegate : public QStyledItemDelegate {
+public:
+  explicit IconPreviewDelegate(QObject* parent = nullptr) : QStyledItemDelegate(parent) {}
+
+  QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override {
+    return QSize(48, 48);
+  }
+
+  void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+    QStyleOptionViewItem textOption = option;
+    initStyleOption(&textOption, index);
+    const QPixmap thumbnail = index.data(IconThumbnailRole).value<QPixmap>();
+    if (thumbnail.isNull()) {
+      QStyledItemDelegate::paint(painter, textOption, index);
+      return;
+    }
+    textOption.icon = QIcon();
+    textOption.features &= ~QStyleOptionViewItem::HasDecoration;
+    textOption.text.clear();
+    QStyledItemDelegate::paint(painter, textOption, index);
+
+    const int side = qMax(16, qMin(option.rect.width(), option.rect.height()) - 8);
+    const QRect thumbnailRect(option.rect.center().x() - side / 2, option.rect.center().y() - side / 2, side, side);
+    painter->drawPixmap(thumbnailRect, thumbnail);
+  }
+};
+
+bool isImage(const QString& path) {
+  const QString suffix = QFileInfo(path).suffix().toLower();
+  return QStringList{"png", "jpg", "jpeg", "jfif", "jpe", "bmp", "gif", "ico"}.contains(suffix);
+}
+
+QPixmap preview(const QImage& image) {
+  if (image.isNull()) return {};
+  QImage scaled = image.scaled(480, 360, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+  return QPixmap::fromImage(scaled);
+}
+}
+
+ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
+  setAcceptDrops(true);
+  auto* layout = new QVBoxLayout(this);
+  layout->setContentsMargins(14, 12, 14, 12);
+  layout->setSpacing(10);
+
+  auto* options = new QGroupBox("图片处理选项", this);
+  auto* optionsLayout = new QVBoxLayout(options);
+  optionsLayout->setContentsMargins(12, 10, 12, 12);
+  optionsLayout->setSpacing(10);
+
+  auto* fileRow = new QHBoxLayout;
+  fileRow->setSpacing(10);
+  auto* selectButton = new QPushButton("选择图片", options);
+  auto* importIconsButton = new QPushButton("导入图标", options);
+  fileRow->addWidget(selectButton);
+  auto* passwordLabel = new QLabel("密码文件", options);
+  passwordLabel->setMinimumWidth(48);
+  fileRow->addWidget(passwordLabel);
+  passwordCombo_ = new QComboBox(options);
+  passwordCombo_->setMinimumWidth(160);
+  passwordCombo_->setMaximumWidth(240);
+  fileRow->addWidget(passwordCombo_, 1);
+  fileRow->addStretch();
+  optionsLayout->addLayout(fileRow);
+  connect(selectButton, &QPushButton::clicked, this, &ImageWorkspace::selectImages);
+  connect(importIconsButton, &QPushButton::clicked, this, &ImageWorkspace::importIcons);
+
+  auto* effectRow = new QHBoxLayout;
+  effectRow->setSpacing(10);
+  pixelationCheck_ = new QCheckBox("像素化", options);
+  effectRow->addWidget(pixelationCheck_);
+  auto* modeLabel = new QLabel("模式", options);
+  modeLabel->setMinimumWidth(30);
+  effectRow->addWidget(modeLabel);
+  modeCombo_ = new QComboBox(options);
+  modeCombo_->setMinimumWidth(160);
+  modeCombo_->setMaximumWidth(220);
+  modeCombo_->addItems({"不可逆马赛克", "密钥置乱", "像素 XOR", "分块置乱", "Arnold 猫变换"});
+  modeCombo_->setCurrentIndex(1);
+  effectRow->addWidget(modeCombo_);
+  auto* blockLabel = new QLabel("块大小", options);
+  blockLabel->setMinimumWidth(42);
+  effectRow->addWidget(blockLabel);
+  blockCombo_ = new QComboBox(options);
+  blockCombo_->setMaximumWidth(80);
+  for (int size : {4, 8, 16, 24, 32, 48, 64}) blockCombo_->addItem(QString("%1×%1").arg(size));
+  blockCombo_->setCurrentText("16×16");
+  effectRow->addWidget(blockCombo_);
+  effectRow->addStretch();
+  optionsLayout->addLayout(effectRow);
+
+  auto* overlayRow = new QHBoxLayout;
+  overlayRow->setSpacing(12);
+  overlayCheck_ = new QCheckBox("图标覆盖", options);
+  overlayCheck_->setChecked(true);
+  randomizeCheck_ = new QCheckBox("图标乱序化", options);
+  overlayRow->addWidget(overlayCheck_);
+  overlayRow->addWidget(randomizeCheck_);
+  overlayRow->addSpacing(6);
+  overlayRow->addWidget(importIconsButton);
+  iconPreviewCombo_ = new IconPreviewComboBox(options);
+  iconPreviewCombo_->setFixedSize(importIconsButton->sizeHint());
+  iconPreviewCombo_->setToolTip("图标预览");
+  iconPreviewCombo_->setPlaceholderText("请选择");
+  iconPreviewCombo_->setEnabled(false);
+  auto* iconView = new QListView(iconPreviewCombo_);
+  iconView->setViewMode(QListView::IconMode);
+  iconView->setIconSize(QSize(36, 36));
+  iconView->setGridSize(QSize(56, 56));
+  iconView->setSpacing(4);
+  iconView->setFlow(QListView::LeftToRight);
+  iconView->setResizeMode(QListView::Adjust);
+  iconView->setMovement(QListView::Static);
+  iconView->setWrapping(true);
+  iconView->setUniformItemSizes(true);
+  iconView->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+  iconView->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  iconView->setMinimumWidth(336);
+  iconView->setMinimumHeight(240);
+  iconView->setStyleSheet(
+    "QListView { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px; outline: 0; }"
+    "QListView::item { border-radius: 6px; }"
+    "QListView::item:selected { background: #dbeafe; }");
+  iconPreviewCombo_->setView(iconView);
+  iconPreviewCombo_->setItemDelegate(new IconPreviewDelegate(iconPreviewCombo_));
+  connect(iconPreviewCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+          this, [this](int) { iconPreviewCombo_->update(); });
+  connect(iconView, &QListView::clicked, this, [this](const QModelIndex& index) {
+    if (index.isValid()) iconPreviewCombo_->setCurrentIndex(index.row());
+  });
+  overlayRow->addWidget(iconPreviewCombo_, 1);
+  auto* opacityLabel = new QLabel("透明度", options);
+  opacityLabel->setMinimumWidth(42);
+  overlayRow->addWidget(opacityLabel);
+  opacityEdit_ = new QLineEdit("80", options);
+  opacityEdit_->setMaximumWidth(50);
+  overlayRow->addWidget(opacityEdit_);
+  auto* iconBlockLabel = new QLabel("图标块", options);
+  iconBlockLabel->setMinimumWidth(42);
+  overlayRow->addWidget(iconBlockLabel);
+  iconBlockCombo_ = new QComboBox(options);
+  iconBlockCombo_->setMaximumWidth(90);
+  for (int size : {8, 16, 24, 32, 48, 64, 96, 128}) iconBlockCombo_->addItem(QString("%1×%1").arg(size));
+  iconBlockCombo_->setCurrentText("32×32");
+  overlayRow->addWidget(iconBlockCombo_);
+  overlayRow->addStretch();
+  optionsLayout->addLayout(overlayRow);
+  layout->addWidget(options);
+
+  auto* actions = new QHBoxLayout;
+  actions->setSpacing(10);
+  encryptButton_ = new QPushButton("批量加密", this);
+  decryptButton_ = new QPushButton("批量解密", this);
+  saveButton_ = new QPushButton("保存输出", this);
+  auto* clearButton = new QPushButton("清空图片", this);
+  cancelButton_ = new QPushButton("停止", this);
+  cancelButton_->setEnabled(false);
+  encryptButton_->setStyleSheet("background:#2563eb;color:white;padding:6px 12px;");
+  decryptButton_->setStyleSheet("background:#059669;color:white;padding:6px 12px;");
+  cancelButton_->setStyleSheet("background:#dc2626;color:white;padding:6px 12px;");
+  actions->addWidget(encryptButton_);
+  actions->addWidget(decryptButton_);
+  actions->addWidget(saveButton_);
+  actions->addWidget(clearButton);
+  actions->addWidget(cancelButton_);
+  actions->addStretch();
+  layout->addLayout(actions);
+  connect(encryptButton_, &QPushButton::clicked, this, &ImageWorkspace::encryptImages);
+  connect(decryptButton_, &QPushButton::clicked, this, &ImageWorkspace::decryptImages);
+  connect(saveButton_, &QPushButton::clicked, this, &ImageWorkspace::saveOutputs);
+  connect(clearButton, &QPushButton::clicked, this, &ImageWorkspace::clearImages);
+  connect(cancelButton_, &QPushButton::clicked, this, [this] { cancelRequested_.store(true); appendLog("正在停止…"); });
+
+  tabs_ = new QTabWidget(this);
+  tabs_->setMinimumSize(360, 240);
+  log_ = new QTextEdit(this);
+  log_->setReadOnly(true);
+  log_->setMinimumSize(240, 90);
+  log_->setStyleSheet("background:white;color:#111827;border:1px solid #e2e8f0;");
+
+  auto* contentSplitter = new QSplitter(Qt::Vertical, this);
+  contentSplitter->setChildrenCollapsible(false);
+  contentSplitter->setHandleWidth(6);
+  contentSplitter->setStyleSheet("QSplitter::handle { background: #e2e8f0; }");
+  contentSplitter->addWidget(tabs_);
+  contentSplitter->addWidget(log_);
+  contentSplitter->setStretchFactor(0, 3);
+  contentSplitter->setStretchFactor(1, 1);
+  contentSplitter->setSizes({520, 150});
+  layout->addWidget(contentSplitter, 1);
+  connect(this, &ImageWorkspace::logMessage, this, &ImageWorkspace::appendLog);
+  connect(this, &ImageWorkspace::taskFinished, this, [this] { setBusy(false); });
+  refreshPasswords();
+  refreshIcons();
+}
+
+void ImageWorkspace::refreshPasswords() {
+  passwordCombo_->clear();
+  for (const QString& path : PasswordService::listFiles())
+    passwordCombo_->addItem(QFileInfo(path).fileName(), path);
+}
+
+void ImageWorkspace::dragEnterEvent(QDragEnterEvent* event) {
+  if (event->mimeData()->hasUrls()) {
+    event->acceptProposedAction();
+    setStyleSheet("background:#eaf2ff;");
+  }
+}
+
+void ImageWorkspace::dropEvent(QDropEvent* event) {
+  setStyleSheet({});
+  for (const QUrl& url : event->mimeData()->urls())
+    if (url.isLocalFile()) {
+      QFileInfo info(url.toLocalFile());
+      if (info.isDir()) {
+        QDirIterator it(info.absoluteFilePath(), QDir::Files, QDirIterator::NoIteratorFlags);
+        while (it.hasNext()) addImage(it.next());
+      } else {
+        addImage(info.absoluteFilePath());
+      }
+    }
+  event->acceptProposedAction();
+}
+
+void ImageWorkspace::selectImages() {
+  QStringList files = QFileDialog::getOpenFileNames(this, "选择图片", {}, "图片 (*.png *.jpg *.jpeg *.bmp *.gif *.ico)");
+  for (const QString& file : files) addImage(file);
+}
+
+void ImageWorkspace::importIcons() {
+  const QStringList selected = QFileDialog::getOpenFileNames(this, "导入图标", {}, "图片 (*.png *.jpg *.jpeg *.bmp *.ico)");
+  iconPaths_.clear();
+  const QDir iconDirectory(AppPaths::iconDirectory());
+  QDir().mkpath(iconDirectory.absolutePath());
+  for (const QString& source : selected) {
+    const QFileInfo info(source);
+    QString destination = iconDirectory.filePath(info.fileName());
+    const QString sourcePath = QDir::cleanPath(info.absoluteFilePath());
+    const QString destinationPath = QDir::cleanPath(destination);
+    if (sourcePath.compare(destinationPath, Qt::CaseInsensitive) == 0) {
+      iconPaths_.append(destination);
+      continue;
+    }
+    if (QFileInfo::exists(destination)) {
+      const QString baseName = info.completeBaseName();
+      const QString suffix = info.suffix().isEmpty() ? QString() : "." + info.suffix();
+      int index = 1;
+      do {
+        destination = iconDirectory.filePath(QString("%1_%2%3").arg(baseName).arg(index++).arg(suffix));
+      } while (QFileInfo::exists(destination));
+    }
+    if (!QFile::copy(source, destination)) {
+      QMessageBox::warning(this, "错误", "图标导入失败: " + source);
+      continue;
+    }
+    iconPaths_.append(destination);
+  }
+  const int importedCount = iconPaths_.size();
+  refreshIcons();
+  if (importedCount > 0) {
+    appendLog(QString("已导入 %1 个图标，可通过下拉框选择预览。").arg(importedCount));
+  }
+}
+
+void ImageWorkspace::refreshIcons() {
+  iconPaths_.clear();
+  iconPreviewCombo_->clear();
+  QDir().mkpath(AppPaths::iconDirectory());
+  const QStringList filters{"*.png", "*.jpg", "*.jpeg", "*.bmp", "*.gif", "*.ico"};
+  QDirIterator it(AppPaths::programDirectory(), filters, QDir::Files, QDirIterator::Subdirectories);
+  while (it.hasNext()) {
+    const QFileInfo info(it.next());
+    const QString path = info.absoluteFilePath();
+    const QImage image = ImageEffects::loadImage(path);
+    if (image.isNull()) continue;
+    iconPaths_.append(path);
+    iconPreviewCombo_->addItem(QString(), path);
+    iconPreviewCombo_->setItemData(iconPreviewCombo_->count() - 1, info.fileName(), Qt::ToolTipRole);
+    iconPreviewCombo_->setItemData(iconPreviewCombo_->count() - 1,
+        QPixmap::fromImage(image.scaled(48, 48, Qt::KeepAspectRatio, Qt::SmoothTransformation)),
+        IconThumbnailRole);
+  }
+  iconPreviewCombo_->setEnabled(!iconPaths_.isEmpty());
+  iconPreviewCombo_->setCurrentIndex(-1);
+}
+
+void ImageWorkspace::addImage(const QString& path) {
+  if (!isImage(path)) return;
+  for (const ImageTab& tab : images_)
+    if (tab.path.compare(path, Qt::CaseInsensitive) == 0) return;
+  QImage source = ImageEffects::loadImage(path);
+  if (source.isNull()) {
+    appendLog("加载失败: " + path);
+    return;
+  }
+  ImageTab tab;
+  tab.path = path;
+  tab.source = source;
+
+  auto* page = new QWidget;
+  auto* split = new QHBoxLayout(page);
+  split->setContentsMargins(6, 6, 6, 6);
+  auto* leftScroll = new QScrollArea(page);
+  auto* rightScroll = new QScrollArea(page);
+  leftScroll->setWidgetResizable(true);
+  rightScroll->setWidgetResizable(true);
+  tab.left = new QLabel(page);
+  tab.right = new QLabel(page);
+  tab.left->setAlignment(Qt::AlignCenter);
+  tab.right->setAlignment(Qt::AlignCenter);
+  tab.left->setPixmap(preview(source));
+  leftScroll->setWidget(tab.left);
+  rightScroll->setWidget(tab.right);
+  split->addWidget(leftScroll);
+  split->addWidget(rightScroll);
+  const int index = tabs_->addTab(page, QFileInfo(path).fileName());
+  images_.append(tab);
+  tabs_->setCurrentIndex(index);
+  appendLog("已加载: " + path);
+}
+
+QString ImageWorkspace::selectedPassword() const {
+  QString path = passwordCombo_->currentData().toString();
+  if (path.isEmpty()) throw std::runtime_error("请选择密码文件。");
+  return PasswordService::load(path);
+}
+
+void ImageWorkspace::appendLog(const QString& message) {
+  log_->append(message);
+  Logger::write(message);
+}
+
+void ImageWorkspace::setBusy(bool busy) {
+  encryptButton_->setEnabled(!busy);
+  decryptButton_->setEnabled(!busy);
+  saveButton_->setEnabled(!busy);
+  cancelButton_->setEnabled(busy);
+  passwordCombo_->setEnabled(!busy);
+  modeCombo_->setEnabled(!busy);
+}
+
+void ImageWorkspace::encryptImages() { runTask(true); }
+void ImageWorkspace::decryptImages() { runTask(false); }
+
+void ImageWorkspace::requestStop() {
+  cancelRequested_.store(true);
+}
+
+void ImageWorkspace::runTask(bool encrypt) {
+  if (images_.isEmpty()) {
+    QMessageBox::warning(this, "提示", "请先选择图片。");
+    return;
+  }
+  QString password;
+  try { password = selectedPassword(); }
+  catch (const std::exception& error) { QMessageBox::warning(this, "提示", error.what()); return; }
+  const bool overlay = overlayCheck_->isChecked();
+  const bool randomize = randomizeCheck_->isChecked();
+  const int opacity = opacityEdit_->text().toInt();
+  const int iconBlock = iconBlockCombo_->currentText().split(QChar(0x00D7)).first().toInt();
+  const int mode = modeCombo_->currentIndex();
+  const int blockSize = blockCombo_->currentText().split(QChar(0x00D7)).first().toInt();
+  const bool pixelation = pixelationCheck_->isChecked();
+  const QStringList icons = iconPaths_;
+  const QList<ImageTab> inputs = images_;
+  cancelRequested_.store(false);
+  setBusy(true);
+  appendLog(encrypt ? "开始批量加密…" : "开始批量解密…");
+  struct Result {
+    int index = -1;
+    ImageEffects::Options options;
+    QImage encrypted;
+    QImage decrypted;
+  };
+  QThreadPool::globalInstance()->start([this, encrypt, inputs, mode, blockSize, pixelation,
+                                        overlay, randomize, opacity, iconBlock, icons, password] {
+    int completed = 0;
+    QList<Result> results;
+    for (int index = 0; index < inputs.size(); ++index) {
+      const ImageTab& tab = inputs.at(index);
+      if (cancelRequested_.load()) { emit logMessage("任务已停止。"); break; }
+      try {
+        Result result;
+        result.index = index;
+        result.options = tab.options;
+        if (encrypt) {
+          result.options.mode = static_cast<ImageEffects::Mode>(mode);
+          result.options.blockSize = blockSize;
+          result.options.pixelationEnabled = pixelation;
+          result.options.iconOverlayEnabled = overlay;
+          result.options.iconRandomize = randomize;
+          result.options.overlayOpacityPercent = opacity;
+          result.options.iconOverlayBlockSizeHint = iconBlock;
+          result.options.salt = CryptoUtils::randomBytes(16);
+          result.encrypted = ImageEffects::applyPixelEffect(tab.source, result.options, password, true);
+          if (overlay) ImageEffects::applyIconOverlay(result.encrypted, result.options, icons, password);
+        } else {
+          if (tab.encrypted.isNull()) { emit logMessage("跳过(无加密状态): " + tab.path); continue; }
+          result.decrypted = ImageEffects::decryptPipeline(tab.encrypted, tab.options, password);
+        }
+        results.append(result);
+        ++completed;
+      } catch (const std::exception& error) {
+        emit logMessage(QString("失败: %1 (%2)").arg(tab.path, error.what()));
+      }
+    }
+    QMetaObject::invokeMethod(this, [this, results] {
+      for (const Result& result : results) {
+        if (result.index < 0 || result.index >= images_.size()) continue;
+        images_[result.index].options = result.options;
+        images_[result.index].encrypted = result.encrypted;
+        images_[result.index].decrypted = result.decrypted;
+        refreshPreview(images_[result.index]);
+      }
+    }, Qt::QueuedConnection);
+    emit logMessage(QString("处理完成：%1/%2").arg(completed).arg(inputs.size()));
+    emit taskFinished();
+  });
+}
+
+void ImageWorkspace::refreshPreview(ImageTab& tab) {
+  if (tab.left) tab.left->setPixmap(preview(tab.source));
+  if (tab.right) tab.right->setPixmap(preview(tab.encrypted.isNull() ? tab.decrypted : tab.encrypted));
+}
+
+void ImageWorkspace::saveOutputs() {
+  if (images_.isEmpty()) return;
+  for (const ImageTab& tab : images_) {
+    const QImage& image = tab.decrypted.isNull() ? tab.encrypted : tab.decrypted;
+    if (image.isNull()) continue;
+    QFileInfo info(tab.path);
+    QString output = info.absolutePath() + "/output/" + info.completeBaseName() +
+                     (tab.decrypted.isNull() ? "_encrypted.png" : "_decrypted.png");
+    QDir().mkpath(info.absolutePath() + "/output");
+    if (!ImageEffects::savePng(image, output)) {
+      appendLog("保存失败: " + output);
+      continue;
+    }
+    if (tab.decrypted.isNull()) {
+      QFile meta(output + ".encmeta.json");
+      if (meta.open(QIODevice::WriteOnly)) meta.write(QJsonDocument(tab.options.toJson()).toJson());
+    }
+    appendLog("已保存: " + output);
+  }
+}
+
+void ImageWorkspace::clearImages() {
+  tabs_->clear();
+  images_.clear();
+}

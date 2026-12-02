@@ -1,0 +1,114 @@
+@echo off
+setlocal enabledelayedexpansion
+
+cd /d "%~dp0"
+
+set "CONFIG=Release"
+set /p "VERSION="<VERSION
+if "%VERSION%"=="" (
+  echo [encryptTools] ERROR: VERSION file is empty.
+  exit /b 1
+)
+
+set "BUILD_DIR=%CD%\build-qt-win"
+set "OUT_DIR=%CD%\publish\windows"
+set "PORTABLE_STAGE=%BUILD_DIR%\.portable-stage"
+set "INSTALLER_STAGE=%OUT_DIR%\.installer-stage"
+set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
+if not exist "%ISCC%" set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
+if not exist "%ISCC%" set "ISCC=%ProgramFiles%\Inno Setup 6\ISCC.exe"
+
+where cmake >nul 2>nul
+if errorlevel 1 (
+  echo [encryptTools] ERROR: CMake not found.
+  exit /b 1
+)
+
+set "WINDEPLOYQT=windeployqt"
+where windeployqt >nul 2>nul
+if errorlevel 1 (
+  if defined QT_ROOT_DIR if exist "%QT_ROOT_DIR%\bin\windeployqt.exe" set "WINDEPLOYQT=%QT_ROOT_DIR%\bin\windeployqt.exe"
+)
+if "%WINDEPLOYQT%"=="windeployqt" (
+  where windeployqt >nul 2>nul
+  if errorlevel 1 (
+    echo [encryptTools] ERROR: windeployqt not found. Set QT_ROOT_DIR.
+    exit /b 1
+  )
+)
+
+if exist "%OUT_DIR%" rmdir /s /q "%OUT_DIR%"
+if exist "%BUILD_DIR%" rmdir /s /q "%BUILD_DIR%"
+mkdir "%OUT_DIR%"
+
+echo [encryptTools] Configuring Qt6...
+if defined QT_ROOT_DIR set "CMAKE_PREFIX_PATH=%QT_ROOT_DIR%"
+cmake -S EncryptTools.Qt -B "%BUILD_DIR%" -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=%CONFIG% -DBUILD_TESTING=OFF
+if errorlevel 1 goto :fail
+
+echo [encryptTools] Building...
+cmake --build "%BUILD_DIR%" --config %CONFIG% --parallel
+if errorlevel 1 goto :fail
+
+copy /y "%BUILD_DIR%\%CONFIG%\encryptTools.exe" "%OUT_DIR%\encryptTools.exe" >nul
+if errorlevel 1 goto :fail
+echo [encryptTools] Deploying Qt runtime...
+"%WINDEPLOYQT%" --release --no-translations --compiler-runtime "%OUT_DIR%\encryptTools.exe"
+if errorlevel 1 goto :fail
+
+set "OPENSSL_DLL="
+if defined OPENSSL_ROOT_DIR if exist "%OPENSSL_ROOT_DIR%\bin\libcrypto-3-x64.dll" set "OPENSSL_DLL=%OPENSSL_ROOT_DIR%\bin\libcrypto-3-x64.dll"
+if not defined OPENSSL_DLL for /f "delims=" %%F in ('where libcrypto-3-x64.dll 2^>nul') do set "OPENSSL_DLL=%%~fF"
+if defined OPENSSL_DLL (
+  copy /y "%OPENSSL_DLL%" "%OUT_DIR%\libcrypto-3-x64.dll" >nul
+) else (
+  echo [encryptTools] WARNING: libcrypto-3-x64.dll not found. Set OPENSSL_ROOT_DIR.
+)
+
+if defined VCPKG_ROOT if exist "%VCPKG_ROOT%\installed\x64-windows\bin\*.dll" (
+  echo [encryptTools] Deploying dependency runtimes...
+  copy /y "%VCPKG_ROOT%\installed\x64-windows\bin\*.dll" "%OUT_DIR%\" >nul
+  if errorlevel 1 goto :fail
+)
+
+if defined MSVC_REDIST_DIR if exist "%MSVC_REDIST_DIR%\*.dll" (
+  echo [encryptTools] Deploying MSVC runtime...
+  copy /y "%MSVC_REDIST_DIR%\*.dll" "%OUT_DIR%\" >nul
+  if errorlevel 1 goto :fail
+)
+
+if exist "%PORTABLE_STAGE%" rmdir /s /q "%PORTABLE_STAGE%"
+mkdir "%PORTABLE_STAGE%"
+xcopy /y /e /i "%OUT_DIR%\*" "%PORTABLE_STAGE%\" >nul
+
+if exist "%ISCC%" (
+  echo [encryptTools] Building Windows installer...
+  if exist "%INSTALLER_STAGE%" rmdir /s /q "%INSTALLER_STAGE%"
+  mkdir "%INSTALLER_STAGE%"
+  xcopy /y /e /i "%PORTABLE_STAGE%\*" "%INSTALLER_STAGE%\" >nul
+  "%ISCC%" /DMyAppVersion=%VERSION% "%CD%\installer\windows\encryptTools.iss"
+  if errorlevel 1 goto :fail
+  rmdir /s /q "%INSTALLER_STAGE%"
+) else (
+  echo [encryptTools] Inno Setup not found; Windows installer skipped.
+)
+
+echo [encryptTools] Creating portable ZIP...
+if exist "%OUT_DIR%\encryptTools.zip" del /q "%OUT_DIR%\encryptTools.zip"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Compress-Archive -Path '%PORTABLE_STAGE%\*' -DestinationPath '%OUT_DIR%\encryptTools.zip' -Force -ErrorAction Stop } catch { Write-Error $_; exit 1 }"
+if errorlevel 1 goto :fail
+rmdir /s /q "%PORTABLE_STAGE%"
+
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$files=@('encryptTools.exe','encryptTools.zip','encryptTools-setup.exe') | ForEach-Object { Join-Path '%OUT_DIR%' $_ } | Where-Object { Test-Path $_ }; $files | ForEach-Object { Get-FileHash -LiteralPath $_ -Algorithm SHA256 } | ForEach-Object { '{0}  {1}' -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf) } | Set-Content -Encoding ASCII '%OUT_DIR%\SHA256SUMS'"
+if errorlevel 1 goto :fail
+
+echo [encryptTools] Done.
+echo Desktop: "%OUT_DIR%\encryptTools.exe"
+echo Package: "%OUT_DIR%\encryptTools.zip"
+if exist "%OUT_DIR%\encryptTools-setup.exe" echo Installer: "%OUT_DIR%\encryptTools-setup.exe"
+exit /b 0
+
+:fail
+echo.
+echo [encryptTools] Build failed.
+exit /b 1

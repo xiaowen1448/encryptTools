@@ -37,13 +37,16 @@ ImageEncryptor     加密解密控制
 
 建议环境：
 
-语言：C#
-框架：.NET 6+
-图像库：ImageSharp
+语言：C++20
+框架：Qt 6
+图像库：QImage
+加密库：OpenSSL 3
 
-安装库：
+依赖：
 
-SixLabors.ImageSharp
+Qt6 Base
+OpenSSL 3
+libarchive
 三、密码文件设计
 
 密码文件用于生成随机遮挡。
@@ -376,7 +379,7 @@ metadata 不存在
 
 建议：
 
-Parallel.For
+QtConcurrent / std::execution
 
 并行处理 blocks。
 

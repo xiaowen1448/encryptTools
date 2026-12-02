@@ -1,5 +1,7 @@
 #define MyAppName "encryptTools"
-#define MyAppVersion "1.0.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "4.5.1"
+#endif
 #define MyAppPublisher "xiaowen1448"
 #define MyAppExeName "encryptTools.exe"
 
@@ -19,7 +21,7 @@ WizardStyle=modern
 DisableProgramGroupPage=yes
 OutputDir=..\..\publish\windows
 OutputBaseFilename=encryptTools-setup
-SetupIconFile=..\..\EncryptTools.Desktop\Assets\app.ico
+SetupIconFile=..\..\EncryptTools.Qt\resources\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
 CloseApplications=yes
@@ -33,8 +35,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "startmenuicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
 
 [Files]
-Source: "..\..\publish\windows\.installer-stage\encryptTools.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\publish\windows\.installer-stage\EncryptTools.GcmCli.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\publish\windows\.installer-stage\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: startmenuicon

@@ -1,0 +1,73 @@
+#include "LogWorkspace.h"
+
+#include <QComboBox>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFileDialog>
+#include <QHBoxLayout>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QTextEdit>
+#include <QUrl>
+#include <QVBoxLayout>
+
+#include "core/AppPaths.h"
+#include "core/Logger.h"
+
+LogWorkspace::LogWorkspace(QWidget* parent) : QWidget(parent) {
+  auto* layout = new QVBoxLayout(this);
+  layout->setContentsMargins(12, 12, 12, 12);
+  auto* controls = new QHBoxLayout;
+  files_ = new QComboBox(this);
+  files_->setMinimumWidth(220);
+  filter_ = new QLineEdit(this);
+  filter_->setPlaceholderText("搜索日志内容…");
+  refreshButton_ = new QPushButton("刷新", this);
+  openButton_ = new QPushButton("打开日志目录", this);
+  controls->addWidget(files_);
+  controls->addWidget(filter_);
+  controls->addWidget(refreshButton_);
+  controls->addWidget(openButton_);
+  controls->addStretch();
+  layout->addLayout(controls);
+  text_ = new QTextEdit(this);
+  text_->setReadOnly(true);
+  text_->setStyleSheet("background:white;color:#111827;border:1px solid #e2e8f0;");
+  layout->addWidget(text_);
+  connect(refreshButton_, &QPushButton::clicked, this, &LogWorkspace::refresh);
+  connect(openButton_, &QPushButton::clicked, this, &LogWorkspace::openFolder);
+  connect(files_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { loadCurrent(); });
+  connect(filter_, &QLineEdit::textChanged, this, [this](const QString&) { loadCurrent(); });
+  refresh();
+}
+
+void LogWorkspace::refresh() {
+  const QString current = files_->currentData().toString();
+  files_->clear();
+  const QStringList names = Logger::logFiles();
+  for (const QString& name : names) files_->addItem(name, name);
+  if (!current.isEmpty()) {
+    const int index = files_->findData(current);
+    if (index >= 0) files_->setCurrentIndex(index);
+  }
+  loadCurrent();
+}
+
+void LogWorkspace::openFolder() {
+  QDesktopServices::openUrl(QUrl::fromLocalFile(AppPaths::logDirectory()));
+}
+
+void LogWorkspace::loadCurrent() {
+  const QString name = files_->currentData().toString();
+  if (name.isEmpty()) { text_->clear(); return; }
+  QString content = Logger::readFile(AppPaths::logDirectory() + "/" + name);
+  const QString keyword = filter_->text();
+  if (!keyword.isEmpty()) {
+    QStringList lines = content.split('\n');
+    QStringList filtered;
+    for (const QString& line : lines)
+      if (line.contains(keyword, Qt::CaseInsensitive)) filtered.append(line);
+    content = filtered.join('\n');
+  }
+  text_->setPlainText(content);
+}

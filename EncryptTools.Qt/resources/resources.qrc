@@ -1,0 +1,11 @@
+<RCC>
+  <qresource prefix="/">
+    <file>app2.png</file>
+    <file>icons/file-lock.svg</file>
+    <file>icons/photo.svg</file>
+    <file>icons/file-text.svg</file>
+    <file>icons/key.svg</file>
+    <file>icons/help-circle.svg</file>
+    <file>icons/info-circle.svg</file>
+  </qresource>
+</RCC>

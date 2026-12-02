@@ -1,0 +1,37 @@
+#include "AppPaths.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QStandardPaths>
+#include <QStringList>
+
+namespace AppPaths {
+QString programDirectory() { return QDir::cleanPath(QCoreApplication::applicationDirPath()); }
+
+QString dataDirectory() {
+  QString base;
+#ifdef Q_OS_WIN
+  base = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+  if (base.isEmpty())
+    base = QDir::homePath() + "/AppData/Local";
+#elif defined(Q_OS_MACOS)
+  base = QDir::homePath() + "/Library/Application Support";
+#else
+  base = qEnvironmentVariable("XDG_DATA_HOME");
+  if (base.isEmpty())
+    base = QDir::homePath() + "/.local/share";
+#endif
+  return QDir::cleanPath(base + "/encryptTools");
+}
+
+QString passwordDirectory() { return QDir(programDirectory()).filePath("pwd"); }
+QString iconDirectory() { return QDir(programDirectory()).filePath("ico"); }
+QString logDirectory() { return dataDirectory() + "/log"; }
+
+void ensureDirectories() {
+  QDir().mkpath(dataDirectory());
+  QDir().mkpath(passwordDirectory());
+  QDir().mkpath(iconDirectory());
+  QDir().mkpath(logDirectory());
+}
+}

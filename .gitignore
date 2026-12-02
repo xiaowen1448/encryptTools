@@ -2,15 +2,11 @@
 [Bb]in/
 [Oo]bj/
 [Dd]ist/
+build-qt*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
 publish/
-publish_r2r/
-publish-framework-dependent/
-publish-single-file-win-x64/
-
-# NuGet
-*.nupkg
-*.snupkg
-**/packages/
 
 # IDE
 .vs/
@@ -19,7 +15,6 @@ publish-single-file-win-x64/
 *.user
 *.suo
 *.userprefs
-*.sln.docstates
 
 # OS
 Thumbs.db
@@ -28,6 +23,3 @@ Desktop.ini
 
 # Misc
 *.log
-/EncryptTools.GcmCli/bin
-/EncryptTools.GcmCli/obj
-/EncryptTools.GcmCli/bin
