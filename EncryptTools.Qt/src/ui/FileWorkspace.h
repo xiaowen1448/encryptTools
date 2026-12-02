@@ -4,6 +4,9 @@
 #include <QStringList>
 #include <QSet>
 #include <QPointer>
+#include <QHash>
+#include <QPair>
+#include <QVector>
 
 #include <atomic>
 
@@ -23,9 +26,12 @@ signals:
   void scanProgressChanged(int scanned, int total, const QString& currentPath);
   void scanFinished(const QStringList& files, const QStringList& encryptedFiles);
   void logMessage(const QString& message);
-  void fileProgressChanged(const QString& path, int value);
-  void fileStatusChanged(const QString& path, const QString& status);
-  void overallProgressChanged(int completed, int total, qint64 elapsedMilliseconds);
+  void fileProgressChanged(int index, int value);
+  void fileStatusChanged(int index, const QString& status);
+  void filePathChanged(int index, const QString& sourcePath, const QString& outputPath);
+  void overallProgressChanged(int completed, int total, qint64 completedBytes,
+                              qint64 totalBytes, qint64 elapsedMilliseconds,
+                              qint64 remainingMilliseconds);
   void taskFinished();
 
 public:
@@ -34,6 +40,10 @@ public:
   void applyPaths(const QStringList& paths);
   void requestStop();
   void saveSettings();
+  bool hasActiveTask() const;
+  bool hasPreviewFiles() const;
+  bool saveTaskProgress(const QString& filePath) const;
+  bool loadTaskProgress(const QString& filePath);
 
 protected:
   bool eventFilter(QObject* watched, QEvent* event) override;
@@ -48,9 +58,12 @@ private slots:
   void startEncrypt();
   void startDecrypt();
   void cancel();
-  void updateFileProgress(const QString& path, int value);
-  void updateFileStatus(const QString& path, const QString& status);
-  void updateOverallProgress(int completed, int total, qint64 elapsedMilliseconds);
+  void updateFileProgress(int index, int value);
+  void updateFileStatus(int index, const QString& status);
+  void updateFilePath(int index, const QString& sourcePath, const QString& outputPath);
+  void updateOverallProgress(int completed, int total, qint64 completedBytes,
+                             qint64 totalBytes, qint64 elapsedMilliseconds,
+                             qint64 remainingMilliseconds);
   void onScanProgress(int scanned, int total, const QString& currentPath);
   void onScanFinished(const QStringList& files, const QStringList& encryptedFiles);
   void previousPage();
@@ -65,6 +78,13 @@ private:
   void setBusy(bool busy);
   void updatePager();
   void fitColumnsToViewport();
+  void updateColumnWeights();
+  void updateFileCounts();
+  void refreshWorkspaceAfterTask();
+  int completedTaskFileCount() const;
+  QString cellDisplayText(int row, int column) const;
+  void copyCellText(int row, int column);
+  void copyRowText(int row);
   void loadSettings();
 
   QGroupBox* optionsBox_;
@@ -77,6 +97,9 @@ private:
   QPushButton* encryptButton_;
   QPushButton* decryptButton_;
   QPushButton* cancelButton_;
+  QLabel* completionLabel_ = nullptr;
+  QLabel* fileCountLabel_ = nullptr;
+  QLabel* taskStateLabel_ = nullptr;
   QProgressBar* totalProgress_;
   QLabel* totalProgressLabel_;
   QPointer<QDialog> scanDialog_;
@@ -89,13 +112,18 @@ private:
   QLabel* pageLabel_ = nullptr;
   QTableWidget* table_;
   QTextEdit* log_;
+  QVector<qreal> columnWeights_{160.0, 220.0, 70.0, 70.0, 120.0, 120.0};
+  bool fittingColumns_ = false;
   QStringList paths_;
   QStringList rowPaths_;
   QSet<QString> encryptedFiles_;
+  QSet<QString> decryptedFiles_;
+  QHash<int, QPair<int, QString>> fileStates_;
   int currentPage_ = 0;
   int pageSize_ = 100;
   bool scanning_ = false;
   QStringList taskFiles_;
+  QVector<qint64> taskFileSizes_;
   int taskCompleted_ = 0;
   qint64 taskElapsedMs_ = 0;
   bool busy_ = false;

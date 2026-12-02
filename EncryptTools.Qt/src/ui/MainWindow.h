@@ -27,6 +27,7 @@ private slots:
   void managePasswords();
   void showHelp();
   void showAbout();
+  void promptRestoreTask();
 
 private:
   QWidget* titleBar_ = nullptr;

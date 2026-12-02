@@ -3,13 +3,17 @@
 #include "FileWorkspace.h"
 #include "ImageWorkspace.h"
 #include "LogWorkspace.h"
+#include "core/AppPaths.h"
 #include "core/Logger.h"
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QCoreApplication>
 #include <QCloseEvent>
 #include <QDesktopServices>
 #include <QEvent>
+#include <QFile>
+#include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QCursor>
@@ -20,6 +24,7 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPixmap>
+#include <QPushButton>
 #include <QScreen>
 #include <QSizeGrip>
 #include <QStyle>
@@ -27,6 +32,7 @@
 #include <QStatusBar>
 #include <QToolButton>
 #include <QThreadPool>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -242,6 +248,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
   connect(navigation_, &QListWidget::currentRowChanged, this, &MainWindow::onNavigationChanged);
   navigation_->setCurrentRow(0);
+  QTimer::singleShot(0, this, &MainWindow::promptRestoreTask);
 }
 
 MainWindow::~MainWindow() {
@@ -249,6 +256,46 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+  const bool taskActive = fileWorkspace_->hasActiveTask();
+  if (taskActive || fileWorkspace_->hasPreviewFiles()) {
+    QMessageBox prompt(this);
+    prompt.setIcon(QMessageBox::Question);
+    prompt.setWindowTitle("保存任务进度");
+    prompt.setText(taskActive
+        ? "当前文件任务尚未完成，是否保存进度并退出？"
+        : "当前文件预览列表尚未清空，是否保存并退出？");
+    QPushButton* saveAndExit = prompt.addButton("保存并退出", QMessageBox::AcceptRole);
+    prompt.addButton("取消", QMessageBox::RejectRole);
+    QPushButton* discardAndExit = prompt.addButton("不保存并退出", QMessageBox::DestructiveRole);
+    prompt.setDefaultButton(saveAndExit);
+    prompt.exec();
+    const QAbstractButton* clickedButton = prompt.clickedButton();
+    if (clickedButton != saveAndExit && clickedButton != discardAndExit) {
+      event->ignore();
+      return;
+    }
+
+    if (taskActive) {
+      fileWorkspace_->requestStop();
+      QThreadPool::globalInstance()->clear();
+      if (!QThreadPool::globalInstance()->waitForDone(5000)) {
+        QMessageBox::warning(this, "提示", "任务正在停止，请稍后再试。");
+        event->ignore();
+        return;
+      }
+      QCoreApplication::processEvents();
+    }
+    if (clickedButton == saveAndExit) {
+      if (!fileWorkspace_->saveTaskProgress(AppPaths::taskProgressPath())) {
+        QMessageBox::warning(this, "提示", "任务进度保存失败，未退出程序。");
+        event->ignore();
+        return;
+      }
+    } else {
+      QFile::remove(AppPaths::taskProgressPath());
+    }
+  }
+
   fileWorkspace_->saveSettings();
   Logger::writeInternal("Application closing");
   fileWorkspace_->requestStop();
@@ -256,6 +303,28 @@ void MainWindow::closeEvent(QCloseEvent* event) {
   QThreadPool::globalInstance()->clear();
   QThreadPool::globalInstance()->waitForDone(5000);
   QMainWindow::closeEvent(event);
+}
+
+void MainWindow::promptRestoreTask() {
+  const QString progressPath = AppPaths::taskProgressPath();
+  if (!QFileInfo::exists(progressPath)) return;
+
+  QMessageBox prompt(this);
+  prompt.setIcon(QMessageBox::Question);
+  prompt.setWindowTitle("发现未完成任务");
+  prompt.setText("检测到上次未完成的文件任务，是否加载保存的进度？");
+  QPushButton* loadProgress = prompt.addButton("加载进度", QMessageBox::AcceptRole);
+  prompt.addButton("不加载", QMessageBox::RejectRole);
+  prompt.setDefaultButton(loadProgress);
+  prompt.exec();
+  if (prompt.clickedButton() == loadProgress) {
+    if (!fileWorkspace_->loadTaskProgress(progressPath)) {
+      QMessageBox::warning(this, "提示", "任务进度文件损坏或无法读取，已创建新的工作区。");
+      QFile::remove(progressPath);
+    }
+  } else {
+    QFile::remove(progressPath);
+  }
 }
 
 void MainWindow::changeEvent(QEvent* event) {

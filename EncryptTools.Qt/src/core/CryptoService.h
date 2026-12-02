@@ -15,6 +15,7 @@ public:
   static constexpr int BufferSize = 4 * 1024 * 1024;
 
   static bool isWxEncryptedFile(const QString& path);
+  static QString originalFileName(const QString& path);
 
   void encryptFile(const QString& inputPath, const QString& outputPath,
                    Algorithm algorithm, const QString& password, int iterations,

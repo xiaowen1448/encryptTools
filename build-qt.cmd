@@ -55,6 +55,10 @@ if errorlevel 1 goto :fail
 echo [encryptTools] Deploying Qt runtime...
 "%WINDEPLOYQT%" --release --no-translations --compiler-runtime "%OUT_DIR%\encryptTools.exe"
 if errorlevel 1 goto :fail
+if not exist "%OUT_DIR%\Qt6Core.dll" (
+  echo [encryptTools] ERROR: Qt6Core.dll was not deployed.
+  goto :fail
+)
 
 set "OPENSSL_DLL="
 if defined OPENSSL_ROOT_DIR if exist "%OPENSSL_ROOT_DIR%\bin\libcrypto-3-x64.dll" set "OPENSSL_DLL=%OPENSSL_ROOT_DIR%\bin\libcrypto-3-x64.dll"
@@ -76,6 +80,9 @@ if defined MSVC_REDIST_DIR if exist "%MSVC_REDIST_DIR%\*.dll" (
   copy /y "%MSVC_REDIST_DIR%\*.dll" "%OUT_DIR%\" >nul
   if errorlevel 1 goto :fail
 )
+
+xcopy /y /e /i "%OUT_DIR%\*" "%BUILD_DIR%\%CONFIG%\" >nul
+if errorlevel 1 goto :fail
 
 if exist "%PORTABLE_STAGE%" rmdir /s /q "%PORTABLE_STAGE%"
 mkdir "%PORTABLE_STAGE%"

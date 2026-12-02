@@ -25,22 +25,18 @@ jobs:
           - os: windows-latest
             rid: win-x64
             qt-arch: win64_msvc2022_64
-            shell: cmd
             script: build-qt.cmd
           - os: ubuntu-22.04
             rid: linux-x64
             qt-arch: linux_gcc_64
-            shell: bash
             script: ./build-qt.sh
           - os: macos-15-intel
             rid: osx-x64
             qt-arch: clang_64
-            shell: bash
             script: ./build-qt-macos.sh
           - os: macos-14
             rid: osx-arm64
             qt-arch: clang_64
-            shell: bash
             script: ./build-qt-macos.sh
     env:
       RID: ${{ matrix.rid }}
@@ -78,9 +74,15 @@ jobs:
           brew install openssl@3 libarchive
           echo "OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
 
-      - name: Build and package
+      - name: Build and package (Windows)
+        if: runner.os == 'Windows'
         run: ${{ matrix.script }}
-        shell: ${{ matrix.shell }}
+        shell: cmd
+
+      - name: Build and package (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: ${{ matrix.script }}
+        shell: bash
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
