@@ -27,6 +27,7 @@ add_executable(encryptTools WIN32 MACOSX_BUNDLE
   src/core/PasswordService.cpp
   src/core/ImageEffects.cpp
   src/core/Logger.cpp
+  src/core/TaskProgress.cpp
   src/ui/MainWindow.cpp
   src/ui/FileWorkspace.cpp
   src/ui/ImageWorkspace.cpp
@@ -86,6 +87,16 @@ if(BUILD_TESTING)
   target_link_libraries(image_test PRIVATE Qt6::Gui Qt6::Core OpenSSL::Crypto)
   encrypttools_enable_warnings(image_test)
   add_test(NAME image_test COMMAND image_test)
+  add_executable(task_progress_test tests/task_progress_test.cpp src/core/TaskProgress.cpp)
+  target_include_directories(task_progress_test PRIVATE src)
+  target_link_libraries(task_progress_test PRIVATE Qt6::Core)
+  encrypttools_enable_warnings(task_progress_test)
+  add_test(NAME task_progress_test COMMAND task_progress_test)
+  add_executable(crypto_auth_test tests/crypto_auth_test.cpp src/core/CryptoService.cpp src/core/CryptoUtils.cpp src/core/PasswordFile.cpp src/core/PasswordService.cpp src/core/AppPaths.cpp)
+  target_include_directories(crypto_auth_test PRIVATE src)
+  target_link_libraries(crypto_auth_test PRIVATE Qt6::Core OpenSSL::Crypto)
+  encrypttools_enable_warnings(crypto_auth_test)
+  add_test(NAME crypto_auth_test COMMAND crypto_auth_test)
 endif()
 
 install(TARGETS encryptTools

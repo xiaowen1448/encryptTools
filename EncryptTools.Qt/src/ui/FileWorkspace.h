@@ -5,6 +5,7 @@
 #include <QSet>
 #include <QPointer>
 #include <QHash>
+#include <QList>
 #include <QPair>
 #include <QVector>
 
@@ -37,6 +38,7 @@ signals:
 public:
   explicit FileWorkspace(QWidget* parent = nullptr);
   void refreshPasswords();
+  void updatePasswordButtonText();
   void applyPaths(const QStringList& paths);
   void requestStop();
   void saveSettings();
@@ -55,6 +57,7 @@ private slots:
   void addFolder();
   void pastePaths();
   void clearList();
+  void refreshWorkspace();
   void startEncrypt();
   void startDecrypt();
   void cancel();
@@ -72,7 +75,7 @@ private slots:
 
 private:
   void runTask(bool encrypt, bool resume = false);
-  QString selectedPassword(QByteArray& fingerprint) const;
+  QString selectedPasswords(QList<QByteArray>& fingerprints, QStringList& names) const;
   void rebuildTable();
   void appendLog(const QString& message);
   void setBusy(bool busy);
@@ -80,15 +83,19 @@ private:
   void fitColumnsToViewport();
   void updateColumnWeights();
   void updateFileCounts();
+  void refreshPasswordFileValidation();
   void refreshWorkspaceAfterTask();
   int completedTaskFileCount() const;
   QString cellDisplayText(int row, int column) const;
   void copyCellText(int row, int column);
   void copyRowText(int row);
+  void showEncryptedFileInfo(int row);
+  void showPasswordFileDetails(int row);
   void loadSettings();
 
   QGroupBox* optionsBox_;
-  QComboBox* passwordCombo_;
+  QPushButton* passwordButton_;
+  QStringList selectedPasswordPaths_;
   QComboBox* algorithmCombo_;
   QComboBox* suffixCombo_;
   QCheckBox* overwriteCheck_;
@@ -97,6 +104,7 @@ private:
   QPushButton* encryptButton_;
   QPushButton* decryptButton_;
   QPushButton* cancelButton_;
+  QPointer<QDialog> passwordDetailsPopup_;
   QLabel* completionLabel_ = nullptr;
   QLabel* fileCountLabel_ = nullptr;
   QLabel* taskStateLabel_ = nullptr;
@@ -112,12 +120,13 @@ private:
   QLabel* pageLabel_ = nullptr;
   QTableWidget* table_;
   QTextEdit* log_;
-  QVector<qreal> columnWeights_{160.0, 220.0, 70.0, 70.0, 120.0, 120.0};
+  QVector<qreal> columnWeights_{160.0, 220.0, 70.0, 70.0, 120.0, 120.0, 150.0};
   bool fittingColumns_ = false;
   QStringList paths_;
   QStringList rowPaths_;
   QSet<QString> encryptedFiles_;
   QSet<QString> decryptedFiles_;
+  QHash<int, QString> fileValidation_;
   QHash<int, QPair<int, QString>> fileStates_;
   int currentPage_ = 0;
   int pageSize_ = 100;
@@ -128,6 +137,7 @@ private:
   qint64 taskElapsedMs_ = 0;
   bool busy_ = false;
   bool lastEncrypt_ = true;
+  bool lastAllowEncrypted_ = false;
   bool resumeAvailable_ = false;
   std::atomic_bool cancelRequested_{false};
   std::atomic_bool scanCanceled_{false};

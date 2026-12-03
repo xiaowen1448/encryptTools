@@ -11,12 +11,13 @@
 #include <QString>
 
 #include <memory>
+#include <algorithm>
 #include <stdexcept>
 
 namespace EncryptTools {
 namespace {
 constexpr QByteArrayView HeaderMagic{"WXENC001", 8};
-constexpr quint8 HeaderVersion = 3;
+constexpr quint8 HeaderVersion = 7;
 constexpr quint8 EncryptTypeCbc = 1;
 constexpr quint8 EncryptTypeGcm = 2;
 
@@ -27,8 +28,40 @@ struct HeaderInfo {
   QByteArray salt;
   quint32 keySizeBits = 256;
   QString originalFileName;
-  QByteArray passwordFileHash;
+  QList<QByteArray> passwordFileHashes;
+  QList<QString> passwordFileNames;
+  QList<QList<QByteArray>> previousPasswordFileLayers;
+  QList<QList<QString>> previousPasswordFileLayersNames;
+  qint64 encryptedAtMs = 0;
   QByteArray raw;
+
+  QList<QList<QByteArray>> passwordFileLayers() const {
+    QList<QList<QByteArray>> layers;
+    if (!passwordFileHashes.isEmpty()) layers.append(passwordFileHashes);
+    layers.append(previousPasswordFileLayers);
+    return layers;
+  }
+
+  QList<QByteArray> allPasswordFileHashes() const {
+    QList<QByteArray> hashes;
+    for (const QList<QByteArray>& layer : passwordFileLayers())
+      hashes.append(layer);
+    return hashes;
+  }
+
+  QList<QString> allPasswordFileNames() const {
+    QList<QString> names;
+    const QList<QList<QByteArray>> hashLayers = passwordFileLayers();
+    for (int layerIndex = 0; layerIndex < hashLayers.size(); ++layerIndex) {
+      const QList<QByteArray>& hashes = hashLayers.at(layerIndex);
+      const QList<QString> layerNames = layerIndex == 0
+          ? passwordFileNames
+          : previousPasswordFileLayersNames.value(layerIndex - 1);
+      for (int index = 0; index < hashes.size(); ++index)
+        names.append(layerNames.value(index));
+    }
+    return names;
+  }
 };
 
 using CipherCtx = std::unique_ptr<EVP_CIPHER_CTX, decltype(&EVP_CIPHER_CTX_free)>;
@@ -112,9 +145,25 @@ quint64 readInt64(const QByteArray& data, int offset) {
   return value;
 }
 
+void appendHashList(QByteArray& data, const QList<QByteArray>& hashes,
+                    const QList<QString>& names) {
+  appendInt32(data, static_cast<quint32>(hashes.size()));
+  for (int index = 0; index < hashes.size(); ++index) {
+    const QByteArray& hash = hashes.at(index);
+    appendInt32(data, static_cast<quint32>(hash.size()));
+    data.append(hash);
+    const QByteArray name = names.value(index).toUtf8();
+    appendInt32(data, static_cast<quint32>(name.size()));
+    data.append(name);
+  }
+}
+
 QByteArray buildHeader(Algorithm algorithm, quint32 iterations, const QByteArray& salt,
                        quint32 keySizeBits, const QString& originalFileName,
-                       const QByteArray& passwordFileHash) {
+                       const QList<QByteArray>& passwordFileHashes,
+                       const QList<QString>& passwordFileNames,
+                       const QList<QList<QByteArray>>& previousPasswordFileLayers,
+                       const QList<QList<QString>>& previousPasswordFileLayersNames) {
   QByteArray header;
   header.append(HeaderMagic.constData(), HeaderMagic.size());
   header.append(static_cast<char>(HeaderVersion));
@@ -127,8 +176,12 @@ QByteArray buildHeader(Algorithm algorithm, quint32 iterations, const QByteArray
   const QByteArray name = QFileInfo(originalFileName).fileName().toUtf8();
   appendInt32(header, static_cast<quint32>(name.size()));
   header.append(name);
-  appendInt32(header, static_cast<quint32>(passwordFileHash.size()));
-  header.append(passwordFileHash);
+  appendHashList(header, passwordFileHashes, passwordFileNames);
+  appendInt32(header, static_cast<quint32>(previousPasswordFileLayers.size()));
+  for (int index = 0; index < previousPasswordFileLayers.size(); ++index)
+    appendHashList(header, previousPasswordFileLayers.at(index),
+                   previousPasswordFileLayersNames.value(index));
+  appendInt64(header, static_cast<quint64>(QDateTime::currentMSecsSinceEpoch()));
   return header;
 }
 
@@ -156,9 +209,22 @@ HeaderInfo readHeader(QFile& file) {
   const quint32 nameLength = readInt32(readBytes(4), 0);
   if (nameLength > 4096) fail("文件头文件名无效。");
   const QByteArray originalName = nameLength > 0 ? readBytes(nameLength) : QByteArray();
-  const quint32 hashLength = readInt32(readBytes(4), 0);
-  if (hashLength > 128) fail("文件头密码文件指纹无效。");
-  const QByteArray passwordFileHash = hashLength == 0 ? QByteArray() : readBytes(hashLength);
+  auto readHashList = [&](bool includeNames, QList<QByteArray>& hashes,
+                          QList<QString>& names) {
+    const quint32 hashCount = readInt32(readBytes(4), 0);
+    if (hashCount > 64) fail("文件头密码文件指纹数量无效。");
+    for (quint32 index = 0; index < hashCount; ++index) {
+      const quint32 hashLength = readInt32(readBytes(4), 0);
+      if (hashLength > 128) fail("文件头密码文件指纹无效。");
+      if (hashLength > 0) hashes.append(readBytes(hashLength));
+      if (includeNames) {
+        const quint32 storedNameLength = readInt32(readBytes(4), 0);
+        if (storedNameLength > 4096) fail("文件头密码文件名称无效。");
+        names.append(storedNameLength > 0
+            ? QString::fromUtf8(readBytes(storedNameLength)) : QString());
+      }
+    }
+  };
   HeaderInfo info;
   info.version = version;
   info.algorithm = type == EncryptTypeGcm ? Algorithm::AesGcm : Algorithm::AesCbc;
@@ -166,7 +232,35 @@ HeaderInfo readHeader(QFile& file) {
   info.salt = salt;
   info.keySizeBits = keySizeBits;
   info.originalFileName = QString::fromUtf8(originalName);
-  info.passwordFileHash = passwordFileHash;
+  if (version >= 5) {
+    const bool includeNames = version >= 6;
+    readHashList(includeNames, info.passwordFileHashes, info.passwordFileNames);
+    const quint32 previousLayerCount = readInt32(readBytes(4), 0);
+    if (previousLayerCount > 64) fail("文件头加密层数无效。");
+    for (quint32 index = 0; index < previousLayerCount; ++index) {
+      QList<QByteArray> hashes;
+      QList<QString> names;
+      readHashList(includeNames, hashes, names);
+      info.previousPasswordFileLayers.append(hashes);
+      info.previousPasswordFileLayersNames.append(names);
+    }
+  } else {
+    const quint32 hashLength = readInt32(readBytes(4), 0);
+    if (hashLength > 128) fail("文件头密码文件指纹无效。");
+    if (hashLength > 0) info.passwordFileHashes.append(readBytes(hashLength));
+    if (version >= 4) {
+      const quint32 previousHashCount = readInt32(readBytes(4), 0);
+      if (previousHashCount > 64) fail("文件头密码文件指纹数量无效。");
+      for (quint32 index = 0; index < previousHashCount; ++index) {
+        const quint32 previousHashLength = readInt32(readBytes(4), 0);
+        if (previousHashLength > 128) fail("文件头密码文件指纹无效。");
+        if (previousHashLength > 0)
+          info.previousPasswordFileLayers.append({readBytes(previousHashLength)});
+      }
+    }
+  }
+  if (version >= 7)
+    info.encryptedAtMs = static_cast<qint64>(readInt64(readBytes(8), 0));
   info.raw = raw;
   return info;
 }
@@ -412,6 +506,53 @@ bool CryptoService::isWxEncryptedFile(const QString& path) {
   return file.open(QIODevice::ReadOnly) && file.read(8) == HeaderMagic;
 }
 
+bool CryptoService::matchesPasswordFile(const QString& path,
+                                        const QByteArray& passwordFileHash) {
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly)) return false;
+  try {
+    const HeaderInfo header = readHeader(file);
+    return header.passwordFileHashes.isEmpty() || passwordFileHash.isEmpty() ||
+        header.passwordFileHashes.contains(passwordFileHash);
+  } catch (...) {
+    return false;
+  }
+}
+
+QList<QList<QByteArray>> CryptoService::passwordFileLayers(const QString& path) {
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly)) return {};
+  try {
+    const HeaderInfo header = readHeader(file);
+    return header.passwordFileLayers();
+  } catch (...) {
+    return {};
+  }
+}
+
+QList<QByteArray> CryptoService::passwordFileHashes(const QString& path) {
+  const QList<QList<QByteArray>> layers = passwordFileLayers(path);
+  QList<QByteArray> hashes;
+  for (const QList<QByteArray>& layer : layers) hashes.append(layer);
+  return hashes;
+}
+
+QList<QString> CryptoService::passwordFileNames(const QString& path) {
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly)) return {};
+  try {
+    const HeaderInfo header = readHeader(file);
+    return header.allPasswordFileNames();
+  } catch (...) {
+    return {};
+  }
+}
+
+QByteArray CryptoService::passwordFileHash(const QString& path) {
+  const QList<QByteArray> hashes = passwordFileHashes(path);
+  return hashes.isEmpty() ? QByteArray() : hashes.constFirst();
+}
+
 QString CryptoService::originalFileName(const QString& path) {
   QFile file(path);
   if (!file.open(QIODevice::ReadOnly)) return {};
@@ -423,13 +564,55 @@ QString CryptoService::originalFileName(const QString& path) {
   }
 }
 
+Algorithm CryptoService::algorithm(const QString& path) {
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly)) return Algorithm::AesCbc;
+  try {
+    return readHeader(file).algorithm;
+  } catch (...) {
+    return Algorithm::AesCbc;
+  }
+}
+
+int CryptoService::iterations(const QString& path) {
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly)) return 0;
+  try {
+    return static_cast<int>(readHeader(file).iterations);
+  } catch (...) {
+    return 0;
+  }
+}
+
+int CryptoService::keySizeBits(const QString& path) {
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly)) return 0;
+  try {
+    return static_cast<int>(readHeader(file).keySizeBits);
+  } catch (...) {
+    return 0;
+  }
+}
+
+QDateTime CryptoService::encryptionTime(const QString& path) {
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly)) return {};
+  try {
+    const qint64 timestamp = readHeader(file).encryptedAtMs;
+    return timestamp > 0 ? QDateTime::fromMSecsSinceEpoch(timestamp) : QDateTime();
+  } catch (...) {
+    return {};
+  }
+}
+
 void CryptoService::encryptFile(const QString& inputPath, const QString& outputPath,
                                 Algorithm algorithm, const QString& password,
                                 int iterations, int aesKeySizeBits,
-                                const QByteArray& passwordFileHash,
+                                const QList<QByteArray>& passwordFileHashes,
                                 std::function<void(qint64)> progress,
                                 std::function<void(const QString&)> log,
-                                std::function<bool()> cancel) {
+                                 std::function<bool()> cancel,
+                                 const QList<QString>& passwordFileNames) {
   if (algorithm != Algorithm::AesCbc && algorithm != Algorithm::AesGcm)
     fail("仅支持 AES-CBC 与 AES-GCM。");
   if (password.isEmpty()) fail("密码不能为空。");
@@ -440,9 +623,28 @@ void CryptoService::encryptFile(const QString& inputPath, const QString& outputP
   QFile output(outputPath);
   if (!input.open(QIODevice::ReadOnly)) fail("无法打开输入文件。");
   if (!output.open(QIODevice::ReadWrite | QIODevice::Truncate)) fail("无法创建输出文件。");
+  QList<QList<QByteArray>> previousPasswordFileLayers;
+  QList<QList<QString>> previousPasswordFileLayersNames;
+  input.seek(0);
+  if (input.read(HeaderMagic.size()) == HeaderMagic) {
+    input.seek(0);
+    const HeaderInfo previousHeader = readHeader(input);
+    previousPasswordFileLayers = previousHeader.passwordFileLayers();
+    const QList<QString> previousNames = previousHeader.allPasswordFileNames();
+    int nameIndex = 0;
+    for (const QList<QByteArray>& layer : previousPasswordFileLayers) {
+      QList<QString> names;
+      for (int index = 0; index < layer.size(); ++index)
+        names.append(previousNames.value(nameIndex++));
+      previousPasswordFileLayersNames.append(names);
+    }
+  }
+  input.seek(0);
   const QByteArray salt = CryptoUtils::randomBytes(16);
   const QByteArray header = buildHeader(algorithm, iterations, salt, aesKeySizeBits,
-                                        inputPath, passwordFileHash);
+                                        inputPath, passwordFileHashes, passwordFileNames,
+                                        previousPasswordFileLayers,
+                                        previousPasswordFileLayersNames);
   writeExact(output, header);
   const QByteArray passwordBytes = password.toUtf8();
   if (algorithm == Algorithm::AesGcm) {
@@ -462,38 +664,53 @@ void CryptoService::encryptFile(const QString& inputPath, const QString& outputP
 
 void CryptoService::decryptFile(
     const QString& inputPath, const QString& outputPath, const QString& password,
-    const QByteArray& passwordFileHash, std::function<void(qint64)> progress,
+    const QList<QByteArray>& passwordFileHashes, std::function<void(qint64)> progress,
     std::function<void(const QString&)> log,
     std::function<bool()> cancel) {
   QFile input(inputPath);
   QFile output(outputPath);
   if (!input.open(QIODevice::ReadOnly)) fail("无法打开加密文件。");
   if (!output.open(QIODevice::WriteOnly | QIODevice::Truncate)) fail("无法创建输出文件。");
-  const HeaderInfo header = readHeader(input);
-  if (!header.passwordFileHash.isEmpty() && !passwordFileHash.isEmpty() &&
-      !CryptoUtils::constantTimeEquals(header.passwordFileHash, passwordFileHash))
-    fail("密码文件不匹配。");
-  if (progress) progress(header.raw.size());
-  const QByteArray passwordBytes = password.toUtf8();
-  const QByteArray key = CryptoUtils::deriveKey(passwordBytes, header.salt, header.iterations,
-                                                header.keySizeBits / 8);
-  if (header.version >= 3) {
-    if (header.algorithm == Algorithm::AesGcm) {
-      decryptGcmV3(input, output, header, key, progress, log, cancel);
-    } else {
-      const QByteArray material = CryptoUtils::deriveKey(passwordBytes, header.salt, header.iterations,
-                                                          header.keySizeBits / 8 + 32);
-      decryptCbcV3(input, output, header, material.left(header.keySizeBits / 8),
-                   material.mid(header.keySizeBits / 8), progress, log, cancel);
-      OPENSSL_cleanse(const_cast<char*>(material.constData()), material.size());
+  try {
+    const HeaderInfo header = readHeader(input);
+    if (!header.passwordFileHashes.isEmpty() && !passwordFileHashes.isEmpty()) {
+      QList<QByteArray> expected = header.passwordFileHashes;
+      QList<QByteArray> provided = passwordFileHashes;
+      std::sort(expected.begin(), expected.end());
+      std::sort(provided.begin(), provided.end());
+      expected.erase(std::unique(expected.begin(), expected.end()), expected.end());
+      provided.erase(std::unique(provided.begin(), provided.end()), provided.end());
+      bool matches = expected.size() == provided.size();
+      for (int index = 0; matches && index < expected.size(); ++index)
+        matches = CryptoUtils::constantTimeEquals(expected.at(index), provided.at(index));
+      if (!matches) fail("密码文件不匹配。");
     }
-  } else if (header.algorithm == Algorithm::AesGcm) {
-    decryptGcmV2(input, output, key, progress, cancel);
-  } else {
-    decryptCbcV2(input, output, key, progress, cancel);
+    if (progress) progress(header.raw.size());
+    const QByteArray passwordBytes = password.toUtf8();
+    const QByteArray key = CryptoUtils::deriveKey(passwordBytes, header.salt, header.iterations,
+                                                  header.keySizeBits / 8);
+    if (header.version >= 3) {
+      if (header.algorithm == Algorithm::AesGcm) {
+        decryptGcmV3(input, output, header, key, progress, log, cancel);
+      } else {
+        const QByteArray material = CryptoUtils::deriveKey(passwordBytes, header.salt, header.iterations,
+                                                            header.keySizeBits / 8 + 32);
+        decryptCbcV3(input, output, header, material.left(header.keySizeBits / 8),
+                     material.mid(header.keySizeBits / 8), progress, log, cancel);
+        OPENSSL_cleanse(const_cast<char*>(material.constData()), material.size());
+      }
+    } else if (header.algorithm == Algorithm::AesGcm) {
+      decryptGcmV2(input, output, key, progress, cancel);
+    } else {
+      decryptCbcV2(input, output, key, progress, cancel);
+    }
+    OPENSSL_cleanse(const_cast<char*>(key.constData()), key.size());
+    OPENSSL_cleanse(const_cast<char*>(passwordBytes.constData()), passwordBytes.size());
+    output.flush();
+  } catch (...) {
+    output.close();
+    QFile::remove(outputPath);
+    throw;
   }
-  OPENSSL_cleanse(const_cast<char*>(key.constData()), key.size());
-  OPENSSL_cleanse(const_cast<char*>(passwordBytes.constData()), passwordBytes.size());
-  output.flush();
 }
 }

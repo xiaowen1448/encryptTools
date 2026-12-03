@@ -1,6 +1,6 @@
 #define MyAppName "encryptTools"
 #ifndef MyAppVersion
-  #define MyAppVersion "4.5.2"
+  #define MyAppVersion "4.5.3"
 #endif
 #define MyAppPublisher "xiaowen1448"
 #define MyAppExeName "encryptTools.exe"
@@ -29,6 +29,23 @@ CloseApplications=yes
 [Languages]
 Name: "chinesesimp"; MessagesFile: "ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Code]
+procedure InitializeWizard();
+begin
+  WizardForm.BorderStyle := bsSingle;
+  WizardForm.Width := 700;
+  WizardForm.Height := 700;
+  WizardForm.Position := poScreenCenter;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  WizardForm.BorderStyle := bsSingle;
+  WizardForm.Width := 700;
+  WizardForm.Height := 700;
+  WizardForm.Position := poScreenCenter;
+end;
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked

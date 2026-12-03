@@ -19,6 +19,7 @@ private slots:
   void generate();
   void copyPassword();
   void importFiles();
+  void deleteSelected();
   void saveSelected();
   void exportSelected();
 

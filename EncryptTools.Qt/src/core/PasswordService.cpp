@@ -10,12 +10,13 @@
 #include <QCryptographicHash>
 #include <QStandardPaths>
 #include <QSysInfo>
+#include <QSettings>
 
 namespace PasswordService {
 QStringList listFiles() {
   AppPaths::ensureDirectories();
   QStringList files;
-  QDirIterator it(AppPaths::programDirectory(), {"*.pwd"}, QDir::Files, QDirIterator::Subdirectories);
+  QDirIterator it(AppPaths::passwordDirectory(), QDir::Files, QDirIterator::Subdirectories);
   while (it.hasNext()) files.append(it.next());
   files.sort(Qt::CaseInsensitive);
   return files;
@@ -71,6 +72,52 @@ QByteArray fingerprint(const QString& filePath) {
   QFile file(filePath);
   if (!file.open(QIODevice::ReadOnly)) return {};
   return QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256);
+}
+
+void rememberPasswordFile(const QByteArray& hash, const QString& name) {
+  if (hash.isEmpty() || name.isEmpty()) return;
+  QSettings settings;
+  settings.setValue("PasswordFileNames/" + QString::fromLatin1(hash.toHex()), name);
+}
+
+QString knownPasswordName(const QByteArray& hash) {
+  if (hash.isEmpty()) return {};
+  QSettings settings;
+  return settings.value("PasswordFileNames/" + QString::fromLatin1(hash.toHex())).toString();
+}
+
+QHash<QByteArray, QString> fingerprintIndex() {
+  QHash<QByteArray, QString> index;
+  for (const QString& path : listFiles()) {
+    const QByteArray hash = fingerprint(path);
+    if (!hash.isEmpty()) {
+      index.insert(hash, path);
+      rememberPasswordFile(hash, QFileInfo(path).fileName());
+    }
+  }
+  return index;
+}
+
+QString combinePasswords(const QList<QString>& passwords) {
+  if (passwords.isEmpty()) return {};
+  if (passwords.size() == 1) return passwords.constFirst();
+  QCryptographicHash hash(QCryptographicHash::Sha256);
+  for (const QString& password : passwords) {
+    const QByteArray bytes = password.toUtf8();
+    const quint32 length = static_cast<quint32>(bytes.size());
+    for (int shift = 24; shift >= 0; shift -= 8)
+      hash.addData(QByteArray(1, static_cast<char>((length >> shift) & 0xFF)));
+    hash.addData(bytes);
+  }
+  return QString::fromLatin1(hash.result().toHex());
+}
+
+bool validate(const QByteArray& data) {
+  try {
+    return !PasswordFile::loadFromData(data).isEmpty();
+  } catch (...) {
+    return false;
+  }
 }
 
 QString load(const QString& filePath) { return PasswordFile::load(filePath); }

@@ -122,7 +122,10 @@ void save(const QString& password, const QString& filePath) {
 }
 
 QString load(const QString& filePath, const QString& masterPassword) {
-  const QByteArray data = readAll(filePath);
+  return loadFromData(readAll(filePath), masterPassword);
+}
+
+QString loadFromData(const QByteArray& data, const QString& masterPassword) {
   if (startsWith(data, MagicV4)) return loadV4(data);
   if (startsWith(data, MagicV3)) return loadV3(data, masterPassword);
   return loadLegacy(data);

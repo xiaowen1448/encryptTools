@@ -8,7 +8,7 @@ int main(int argc, char** argv) {
   QApplication app(argc, argv);
   QApplication::setApplicationName("encryptTools");
   QApplication::setOrganizationName("xiaowen1448");
-  QApplication::setApplicationVersion("4.5.2");
+  QApplication::setApplicationVersion("4.5.3");
   AppPaths::ensureDirectories();
   qInstallMessageHandler(Logger::qtMessageHandler);
   Logger::writeInternal("Application started");

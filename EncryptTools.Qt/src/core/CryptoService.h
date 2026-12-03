@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QByteArray>
+#include <QDateTime>
+#include <QList>
 #include <QString>
 
 #include <functional>
@@ -16,16 +18,26 @@ public:
 
   static bool isWxEncryptedFile(const QString& path);
   static QString originalFileName(const QString& path);
+  static Algorithm algorithm(const QString& path);
+  static int iterations(const QString& path);
+  static int keySizeBits(const QString& path);
+  static QDateTime encryptionTime(const QString& path);
+  static QList<QList<QByteArray>> passwordFileLayers(const QString& path);
+  static QList<QByteArray> passwordFileHashes(const QString& path);
+  static QList<QString> passwordFileNames(const QString& path);
+  static QByteArray passwordFileHash(const QString& path);
+  static bool matchesPasswordFile(const QString& path, const QByteArray& passwordFileHash);
 
   void encryptFile(const QString& inputPath, const QString& outputPath,
                    Algorithm algorithm, const QString& password, int iterations,
-                   int aesKeySizeBits, const QByteArray& passwordFileHash = {},
+                   int aesKeySizeBits, const QList<QByteArray>& passwordFileHashes = {},
                    std::function<void(qint64)> progress = {},
                    std::function<void(const QString&)> log = {},
-                   std::function<bool()> cancel = {});
+                   std::function<bool()> cancel = {},
+                   const QList<QString>& passwordFileNames = {});
 
   void decryptFile(const QString& inputPath, const QString& outputPath,
-                   const QString& password, const QByteArray& passwordFileHash = {},
+                   const QString& password, const QList<QByteArray>& passwordFileHashes = {},
                    std::function<void(qint64)> progress = {},
                    std::function<void(const QString&)> log = {},
                    std::function<bool()> cancel = {});

@@ -4,14 +4,19 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QBrush>
+#include <QColor>
+#include <QCursor>
 #include <QDir>
 #include <QDirIterator>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -19,6 +24,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QListWidget>
+#include <QListWidgetItem>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QMessageBox>
@@ -46,6 +53,7 @@
 #include <QTimer>
 
 #include <cmath>
+#include <algorithm>
 #include <limits>
 #include <stdexcept>
 #include <functional>
@@ -61,6 +69,7 @@
 #include "core/CryptoService.h"
 #include "core/Logger.h"
 #include "core/PasswordService.h"
+#include "core/TaskProgress.h"
 
 namespace {
 double systemCpuLoad() {
@@ -99,95 +108,6 @@ double systemCpuLoad() {
   return -1.0;
 }
 
-struct TaskTimingSample {
-  qint64 bytes = 0;
-  qint64 durationMs = 0;
-  double cpuLoad = -1.0;
-};
-
-class TaskEtaEstimator {
-public:
-  void addSample(qint64 bytes, qint64 durationMs, double cpuLoad) {
-    if (durationMs <= 0) return;
-    samples_.append({bytes, durationMs, cpuLoad});
-    while (samples_.size() > 24) samples_.removeFirst();
-  }
-
-  qint64 remainingMs(qint64 remainingBytes, int remainingFiles,
-                     qint64 currentRemainingBytes, bool currentActive,
-                     qint64 currentProcessedBytes = 0, qint64 currentElapsedMs = 0,
-                     double currentCpuLoad = -1.0) const {
-    if (samples_.size() < 2) return -1;
-
-    double millisecondsPerByte = 0.0;
-    double overheadMilliseconds = 0.0;
-    if (samples_.size() >= 2) {
-      double weightSum = 0.0;
-      double meanBytes = 0.0;
-      double meanDuration = 0.0;
-      for (int index = 0; index < samples_.size(); ++index) {
-        const TaskTimingSample& sample = samples_.at(index);
-        double weight = std::exp(-(samples_.size() - 1 - index) / 8.0);
-        if (currentCpuLoad >= 0.0 && sample.cpuLoad >= 0.0)
-          weight *= std::exp(-std::abs(sample.cpuLoad - currentCpuLoad) / 0.35);
-        weightSum += weight;
-        meanBytes += sample.bytes * weight;
-        meanDuration += sample.durationMs * weight;
-      }
-      meanBytes /= weightSum;
-      meanDuration /= weightSum;
-      double covariance = 0.0;
-      double variance = 0.0;
-      for (int index = 0; index < samples_.size(); ++index) {
-        const TaskTimingSample& sample = samples_.at(index);
-        double weight = std::exp(-(samples_.size() - 1 - index) / 8.0);
-        if (currentCpuLoad >= 0.0 && sample.cpuLoad >= 0.0)
-          weight *= std::exp(-std::abs(sample.cpuLoad - currentCpuLoad) / 0.35);
-        const double byteDelta = sample.bytes - meanBytes;
-        covariance += weight * byteDelta * (sample.durationMs - meanDuration);
-        variance += weight * byteDelta * byteDelta;
-      }
-      if (variance > 1.0) {
-        millisecondsPerByte = covariance / variance;
-        overheadMilliseconds = meanDuration - millisecondsPerByte * meanBytes;
-      } else if (meanBytes > 0.0) {
-        millisecondsPerByte = meanDuration / meanBytes;
-      }
-    } else {
-      const TaskTimingSample& sample = samples_.constFirst();
-      if (sample.bytes > 0) millisecondsPerByte = sample.durationMs / sample.bytes;
-    }
-
-    if (!qIsFinite(millisecondsPerByte) || millisecondsPerByte <= 0.0)
-      millisecondsPerByte = 0.0;
-    if (!qIsFinite(overheadMilliseconds) || overheadMilliseconds < 0.0)
-      overheadMilliseconds = 0.0;
-    if (millisecondsPerByte <= 0.0 && overheadMilliseconds <= 0.0) return -1;
-
-    double estimate = remainingBytes * millisecondsPerByte +
-        qMax(0, remainingFiles) * overheadMilliseconds;
-    if (currentActive) {
-      const qint64 remainingCurrentBytes = qMax<qint64>(0, currentRemainingBytes);
-      if (currentElapsedMs >= 250 && currentProcessedBytes > 0) {
-        const double currentRate = static_cast<double>(currentProcessedBytes) / currentElapsedMs;
-        const double modelRate = millisecondsPerByte > 0.0 ? 1.0 / millisecondsPerByte : 0.0;
-        const double blendedRate = modelRate > 0.0
-            ? 0.45 * modelRate + 0.55 * currentRate
-            : currentRate;
-        if (blendedRate > 0.0) estimate += remainingCurrentBytes / blendedRate;
-      } else {
-        estimate += remainingCurrentBytes * millisecondsPerByte;
-      }
-    }
-    if (!qIsFinite(estimate) || estimate < 0.0) return -1;
-    return qBound<qint64>(0, static_cast<qint64>(estimate),
-        static_cast<qint64>(std::numeric_limits<int>::max()));
-  }
-
-private:
-  QVector<TaskTimingSample> samples_;
-};
-
 QString sizeText(qint64 bytes) {
   if (bytes < 1024) return QString("%1 B").arg(bytes);
   if (bytes < 1024 * 1024) return QString("%1 KB").arg(bytes / 1024.0, 0, 'f', 1);
@@ -199,6 +119,10 @@ QString completedTypeText(const QString& status, bool encrypt) {
   if (status == "已完成") return encrypt ? "已加密" : "已解密";
   if (status == "已加密-跳过") return "已加密";
   if (status == "跳过") return "已解密";
+  if (status == "临时文件-跳过") return "已跳过";
+  if (status == "密码文件错误") return "已跳过";
+  if (status == "密码文件缺失") return "已跳过";
+  if (status == "解密失败") return "失败";
   return {};
 }
 
@@ -220,7 +144,10 @@ public:
     const int value = qBound(0, index.data(Qt::UserRole).toInt(), 100);
     QStyleOptionProgressBar progressOption;
     progressOption.initFrom(option.widget);
-    progressOption.rect = option.rect.adjusted(4, 3, -4, -3);
+    const int barHeight = qMax(6, qRound(option.fontMetrics.height() * 2.0 / 3.0));
+    const int barTop = option.rect.center().y() - barHeight / 2;
+    progressOption.rect = QRect(option.rect.left() + 4, barTop,
+                                option.rect.width() - 8, barHeight);
     progressOption.minimum = 0;
     progressOption.maximum = 100;
     progressOption.progress = value;
@@ -319,8 +246,20 @@ QString decryptedDestinationPath(const QString& source, const QString& suffix) {
   return info.absolutePath() + "/" + fileName;
 }
 
-QString outputPath(const QString& source, bool encrypt, bool inPlace, const QString& suffix, bool randomName) {
+bool isTemporaryEncryptionFile(const QString& path) {
+  const QString fileName = QFileInfo(path).fileName();
+  return fileName.contains(".decrypting.tmp", Qt::CaseInsensitive) ||
+         fileName.contains(".encrypting.tmp", Qt::CaseInsensitive);
+}
+
+QString outputPath(const QString& source, bool encrypt, bool inPlace, const QString& suffix,
+                   bool randomName, bool stackSuffix) {
   QFileInfo info(source);
+  if (encrypt && stackSuffix) {
+    QString name = info.fileName();
+    if (!suffix.isEmpty()) name.append(suffix);
+    return info.absolutePath() + "/" + name;
+  }
   if (!inPlace) {
     if (!encrypt) {
       const QString base = decryptedDestinationPath(source, suffix);
@@ -364,10 +303,77 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   auto* passwordLabel = new QLabel("密码文件", optionsBox);
   passwordLabel->setMinimumWidth(48);
   primaryRow->addWidget(passwordLabel);
-  passwordCombo_ = new QComboBox(optionsBox);
-  passwordCombo_->setMinimumWidth(160);
-  passwordCombo_->setMaximumWidth(240);
-  primaryRow->addWidget(passwordCombo_, 1);
+  passwordButton_ = new QPushButton("选择密码文件（可多选）", optionsBox);
+  passwordButton_->setMinimumWidth(160);
+  passwordButton_->setMaximumWidth(320);
+  primaryRow->addWidget(passwordButton_, 1);
+  connect(passwordButton_, &QPushButton::clicked, this, [this] {
+    refreshPasswords();
+    const QStringList files = PasswordService::listFiles();
+    QDialog dialog(this);
+    dialog.setWindowFlags(Qt::Popup);
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(6, 6, 6, 6);
+    auto* list = new QListWidget(&dialog);
+    list->setSelectionMode(QAbstractItemView::NoSelection);
+    list->setFrameShape(QFrame::NoFrame);
+    list->setContentsMargins(0, 0, 0, 0);
+    list->setSpacing(0);
+    list->setUniformItemSizes(true);
+    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    list->setStyleSheet("QListWidget::item { padding: 2px 4px; }");
+    layout->addWidget(list);
+    if (files.isEmpty()) {
+      auto* empty = new QListWidgetItem("未找到密码文件，请先导入", list);
+      empty->setFlags(Qt::NoItemFlags);
+    }
+    int widestName = 0;
+    for (const QString& path : files) {
+      const QString name = QFileInfo(path).fileName();
+      widestName = qMax(widestName, fontMetrics().horizontalAdvance(name));
+      auto* item = new QListWidgetItem(name, list);
+      item->setData(Qt::UserRole, path);
+      item->setToolTip(path);
+      item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+      item->setCheckState(selectedPasswordPaths_.contains(path) ? Qt::Checked : Qt::Unchecked);
+    }
+    connect(list, &QListWidget::itemChanged, this, [this, list](QListWidgetItem* item) {
+      const QString path = item->data(Qt::UserRole).toString();
+      if (item->checkState() == Qt::Checked) {
+        if (!selectedPasswordPaths_.contains(path)) selectedPasswordPaths_.append(path);
+      } else {
+        selectedPasswordPaths_.removeAll(path);
+      }
+      updatePasswordButtonText();
+    });
+    connect(list, &QListWidget::itemClicked, this, [list](QListWidgetItem* item) {
+      if (!(item->flags() & Qt::ItemIsUserCheckable)) return;
+      QStyleOptionViewItem option;
+      option.initFrom(list);
+      option.rect = list->visualItemRect(item);
+      option.features |= QStyleOptionViewItem::HasCheckIndicator;
+      const QRect checkRect = list->style()->subElementRect(
+          QStyle::SE_ItemViewItemCheckIndicator, &option, list);
+      if (checkRect.contains(list->viewport()->mapFromGlobal(QCursor::pos()))) return;
+      item->setCheckState(item->checkState() == Qt::Checked ? Qt::Unchecked : Qt::Checked);
+    });
+    const int maxWidth = qRound(passwordButton_->width() * 1.2);
+    const int width = selectedPasswordPaths_.isEmpty()
+        ? passwordButton_->width()
+        : qBound(160, widestName + 70, maxWidth);
+    const int rowHeight = list->sizeHintForRow(0) > 0
+        ? list->sizeHintForRow(0)
+        : fontMetrics().height() + 6;
+    const int contentHeight = qMax(1, list->count()) * rowHeight;
+    const int listHeight = qMin(contentHeight, 360);
+    list->setVerticalScrollBarPolicy(contentHeight > 360
+        ? Qt::ScrollBarAlwaysOn : Qt::ScrollBarAlwaysOff);
+    list->setFixedHeight(listHeight);
+    dialog.setFixedSize(width, listHeight + 12);
+    dialog.move(passwordButton_->mapToGlobal(
+        QPoint(0, passwordButton_->height() + 2)));
+    dialog.exec();
+  });
   auto* algorithmLabel = new QLabel("算法", optionsBox);
   algorithmLabel->setMinimumWidth(36);
   primaryRow->addWidget(algorithmLabel);
@@ -413,18 +419,21 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   auto* addFolderButton = new QPushButton("添加文件夹", optionsBox);
   auto* pasteButton = new QPushButton("粘贴路径", optionsBox);
   auto* clearButton = new QPushButton("清空列表", optionsBox);
+  auto* refreshWorkspaceButton = new QPushButton("刷新工作区", optionsBox);
   auto* importButtons = new QHBoxLayout;
   importButtons->setSpacing(10);
   importButtons->addWidget(addFilesButton);
   importButtons->addWidget(addFolderButton);
   importButtons->addWidget(pasteButton);
   importButtons->addWidget(clearButton);
+  importButtons->addWidget(refreshWorkspaceButton);
   importButtons->addStretch();
   optionsLayout->addLayout(importButtons);
   connect(addFilesButton, &QPushButton::clicked, this, &FileWorkspace::addFiles);
   connect(addFolderButton, &QPushButton::clicked, this, &FileWorkspace::addFolder);
   connect(pasteButton, &QPushButton::clicked, this, &FileWorkspace::pastePaths);
   connect(clearButton, &QPushButton::clicked, this, &FileWorkspace::clearList);
+  connect(refreshWorkspaceButton, &QPushButton::clicked, this, &FileWorkspace::refreshWorkspace);
   connect(recursiveCheck_, &QCheckBox::toggled, this, [this](bool) {
     if (!busy_ && !scanning_) applyPaths({});
   });
@@ -465,11 +474,16 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   totalProgress_ = new QProgressBar(this);
   totalProgress_->setRange(0, 100);
   totalProgress_->setValue(0);
-  totalProgress_->setTextVisible(true);
-  totalProgress_->setFixedWidth(140);
-  totalProgress_->setFixedHeight(20);
-  totalProgressLabel_ = new QLabel("总进度 0/0（0%） 预计 --:--", this);
-  totalProgressLabel_->setMinimumWidth(360);
+  totalProgress_->setTextVisible(false);
+  totalProgress_->setFixedWidth(110);
+  totalProgress_->setFixedHeight(qMax(6, qRound(fontMetrics().height() * 2.0 / 3.0)));
+  totalProgress_->setStyleSheet(
+      "QProgressBar { border: none; background: #e2e8f0; border-radius: 4px; }"
+      "QProgressBar::chunk { background: #2563eb; border-radius: 4px; }");
+  totalProgressLabel_ = new QLabel("文件 0/0（0%） · 数据 0% · 综合 0% · 剩余 --:--", this);
+  totalProgressLabel_->setMinimumWidth(520);
+  totalProgressLabel_->setToolTip(
+      "综合进度取文件进度和数据进度的较低值；剩余时间同时参考字节吞吐和文件吞吐。");
   totalProgressLabel_->setStyleSheet("color:#64748b;font-size:12px;");
   totalProgress_->hide();
   totalProgressLabel_->hide();
@@ -487,9 +501,9 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   auto* tablePageLayout = new QVBoxLayout(tablePage);
   tablePageLayout->setContentsMargins(0, 0, 0, 0);
   tablePageLayout->setSpacing(4);
-  table_ = new QTableWidget(0, 6, tablePage);
+  table_ = new QTableWidget(0, 7, tablePage);
   table_->setItemDelegateForColumn(4, new ProgressBarDelegate(table_));
-  table_->setHorizontalHeaderLabels({"名称", "路径", "大小", "类型", "进度", "状态"});
+  table_->setHorizontalHeaderLabels({"名称", "路径", "大小", "类型", "进度", "状态", "校验"});
   table_->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
   auto* horizontalHeader = table_->horizontalHeader();
   horizontalHeader->setTextElideMode(Qt::ElideNone);
@@ -527,6 +541,7 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   table_->setColumnWidth(3, 70);
   table_->setColumnWidth(4, 120);
   table_->setColumnWidth(5, 120);
+  table_->setColumnWidth(6, 150);
   table_->installEventFilter(this);
   table_->viewport()->installEventFilter(this);
   horizontalHeader->viewport()->installEventFilter(this);
@@ -603,15 +618,20 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
     fileCountLabel_->hide();
     bool hasFailure = false;
     for (const auto& state : fileStates_) {
-      if (state.second == "失败") {
+      if (state.second == "失败" || state.second == "解密失败") {
         hasFailure = true;
         break;
       }
     }
-    completionLabel_->setVisible(!cancelRequested_.load() && !hasFailure);
-    if (!cancelRequested_.load() && !hasFailure) {
+    completionLabel_->setVisible(!cancelRequested_.load());
+    if (!cancelRequested_.load() && hasFailure) {
+      completionLabel_->setText(lastEncrypt_ ? "加密失败" : "解密失败");
+      completionLabel_->setStyleSheet("color:#dc2626;font-weight:600;padding:6px 4px;");
+    } else if (!cancelRequested_.load()) {
+      completionLabel_->setText("✓ 已完成");
+      completionLabel_->setStyleSheet("color:#16a34a;font-weight:600;padding:6px 4px;");
       const int completedCount = completedTaskFileCount();
-      totalProgressLabel_->setText(QString("总进度 %1/%2（100%） 已完成")
+      totalProgressLabel_->setText(QString("文件 %1/%2（100%） · 数据 100% · 综合 100% · 已完成")
           .arg(completedCount).arg(taskFiles_.size()));
     }
     if (!cancelRequested_.load()) QFile::remove(AppPaths::taskProgressPath());
@@ -639,9 +659,30 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
 }
 
 void FileWorkspace::refreshPasswords() {
-  passwordCombo_->clear();
-  for (const QString& path : PasswordService::listFiles())
-    passwordCombo_->addItem(QFileInfo(path).fileName(), path);
+  updatePasswordButtonText();
+}
+
+void FileWorkspace::updatePasswordButtonText() {
+  for (int index = selectedPasswordPaths_.size() - 1; index >= 0; --index) {
+    if (!QFileInfo::exists(selectedPasswordPaths_.at(index)))
+      selectedPasswordPaths_.removeAt(index);
+  }
+  if (selectedPasswordPaths_.isEmpty()) {
+    passwordButton_->setText("选择密码文件（可多选）");
+    passwordButton_->setToolTip({});
+    passwordButton_->setFixedWidth(190);
+    return;
+  }
+  QStringList names;
+  for (const QString& path : selectedPasswordPaths_) names.append(QFileInfo(path).fileName());
+  const QString displayText = names.size() > 1
+      ? QString("%1 等%2项").arg(names.constFirst()).arg(names.size())
+      : names.constFirst();
+  const int width = 210;
+  passwordButton_->setFixedWidth(width);
+  passwordButton_->setText(fontMetrics().elidedText(
+      displayText, Qt::ElideRight, width - 42) + " ▾");
+  passwordButton_->setToolTip(names.join("\n"));
 }
 
 void FileWorkspace::loadSettings() {
@@ -657,13 +698,16 @@ void FileWorkspace::loadSettings() {
   const int savedPageSize = settings.value("FileEncryption/PageSize", 100).toInt();
   const int pageIndex = pageSizeCombo_->findData(savedPageSize);
   if (pageIndex >= 0) pageSizeCombo_->setCurrentIndex(pageIndex);
-  const QString passwordPath = settings.value("FileEncryption/PasswordFile").toString();
-  const int passwordIndex = passwordCombo_->findData(passwordPath);
-  if (passwordIndex >= 0) passwordCombo_->setCurrentIndex(passwordIndex);
+  selectedPasswordPaths_ = settings.value("FileEncryption/PasswordFiles").toStringList();
+  if (selectedPasswordPaths_.isEmpty()) {
+    const QString legacyPath = settings.value("FileEncryption/PasswordFile").toString();
+    if (!legacyPath.isEmpty()) selectedPasswordPaths_.append(legacyPath);
+  }
+  updatePasswordButtonText();
   Logger::writeInternal(QString("Loaded file encryption settings: algorithm=%1 suffix=%2 overwrite=%3 recursive=%4 random=%5 pageSize=%6 password=%7")
       .arg(algorithmCombo_->currentIndex()).arg(suffixCombo_->currentText())
       .arg(overwriteCheck_->isChecked()).arg(recursiveCheck_->isChecked())
-      .arg(randomNameCheck_->isChecked()).arg(pageSize_).arg(passwordCombo_->currentData().toString()));
+      .arg(randomNameCheck_->isChecked()).arg(pageSize_).arg(selectedPasswordPaths_.join(";")));
 }
 
 void FileWorkspace::saveSettings() {
@@ -674,12 +718,12 @@ void FileWorkspace::saveSettings() {
   settings.setValue("FileEncryption/Recursive", recursiveCheck_->isChecked());
   settings.setValue("FileEncryption/RandomName", randomNameCheck_->isChecked());
   settings.setValue("FileEncryption/PageSize", pageSize_);
-  settings.setValue("FileEncryption/PasswordFile", passwordCombo_->currentData().toString());
+  settings.setValue("FileEncryption/PasswordFiles", selectedPasswordPaths_);
   settings.sync();
   Logger::writeInternal(QString("Saved file encryption settings: algorithm=%1 suffix=%2 overwrite=%3 recursive=%4 random=%5 pageSize=%6 password=%7")
       .arg(algorithmCombo_->currentIndex()).arg(suffixCombo_->currentText())
       .arg(overwriteCheck_->isChecked()).arg(recursiveCheck_->isChecked())
-      .arg(randomNameCheck_->isChecked()).arg(pageSize_).arg(passwordCombo_->currentData().toString()));
+      .arg(randomNameCheck_->isChecked()).arg(pageSize_).arg(selectedPasswordPaths_.join(";")));
 }
 
 bool FileWorkspace::hasActiveTask() const {
@@ -700,13 +744,14 @@ bool FileWorkspace::saveTaskProgress(const QString& filePath) const {
   root["taskStarted"] = !taskFiles_.isEmpty();
   root["resumeAvailable"] = resumeAvailable_;
   root["mode"] = lastEncrypt_ ? "encrypt" : "decrypt";
+  root["allowEncrypted"] = lastAllowEncrypted_;
   root["algorithm"] = algorithmCombo_->currentIndex();
   root["suffix"] = suffixCombo_->currentText().trimmed();
   root["overwrite"] = overwriteCheck_->isChecked();
   root["recursive"] = recursiveCheck_->isChecked();
   root["randomName"] = randomNameCheck_->isChecked();
   root["pageSize"] = pageSize_;
-  root["passwordPath"] = passwordCombo_->currentData().toString();
+  root["passwordPaths"] = QJsonArray::fromStringList(selectedPasswordPaths_);
   root["completed"] = taskCompleted_;
   root["elapsedMs"] = taskElapsedMs_;
   root["currentPage"] = currentPage_;
@@ -792,7 +837,6 @@ bool FileWorkspace::loadTaskProgress(const QString& filePath) {
   QSignalBlocker recursiveBlocker(recursiveCheck_);
   QSignalBlocker randomNameBlocker(randomNameCheck_);
   QSignalBlocker pageSizeBlocker(pageSizeCombo_);
-  QSignalBlocker passwordBlocker(passwordCombo_);
 
   algorithmCombo_->setCurrentIndex(qBound(0, root.value("algorithm").toInt(), 1));
   QString suffix = root.value("suffix").toString(".enc2");
@@ -805,18 +849,20 @@ bool FileWorkspace::loadTaskProgress(const QString& filePath) {
   pageSize_ = qMax(1, root.value("pageSize").toInt(100));
   const int pageIndex = pageSizeCombo_->findData(pageSize_);
   if (pageIndex >= 0) pageSizeCombo_->setCurrentIndex(pageIndex);
-  const QString passwordPath = root.value("passwordPath").toString();
-  int passwordIndex = passwordCombo_->findData(passwordPath);
-  if (passwordIndex < 0 && !passwordPath.isEmpty()) {
-    passwordCombo_->addItem(QFileInfo(passwordPath).fileName(), passwordPath);
-    passwordIndex = passwordCombo_->count() - 1;
+  selectedPasswordPaths_.clear();
+  for (const QJsonValue& value : root.value("passwordPaths").toArray())
+    selectedPasswordPaths_.append(value.toString());
+  if (selectedPasswordPaths_.isEmpty()) {
+    const QString legacyPath = root.value("passwordPath").toString();
+    if (!legacyPath.isEmpty()) selectedPasswordPaths_.append(legacyPath);
   }
-  if (passwordIndex >= 0) passwordCombo_->setCurrentIndex(passwordIndex);
+  updatePasswordButtonText();
 
   paths_ = paths;
   rowPaths_ = files;
   encryptedFiles_ = encryptedFiles;
   decryptedFiles_ = decryptedFiles;
+  refreshPasswordFileValidation();
   const bool taskStarted = root.value("taskStarted").toBool(true);
   taskFiles_ = taskStarted ? files : QStringList{};
   taskFileSizes_ = fileSizes;
@@ -826,6 +872,7 @@ bool FileWorkspace::loadTaskProgress(const QString& filePath) {
   currentPage_ = qBound(0, root.value("currentPage").toInt(),
       qMax(0, (files.size() - 1) / pageSize_));
   lastEncrypt_ = root.value("mode").toString("encrypt") != "decrypt";
+  lastAllowEncrypted_ = root.value("allowEncrypted").toBool();
   resumeAvailable_ = taskStarted && taskCompleted_ < files.size();
   cancelRequested_.store(false);
   setBusy(false);
@@ -866,7 +913,7 @@ bool FileWorkspace::loadTaskProgress(const QString& filePath) {
 
   bool hasFailure = false;
   for (const auto& state : fileStates_) {
-    if (state.second == "失败") {
+      if (state.second == "失败" || state.second == "解密失败") {
       hasFailure = true;
       break;
     }
@@ -940,6 +987,24 @@ void FileWorkspace::applyPaths(const QStringList& paths) {
   });
 }
 
+void FileWorkspace::refreshWorkspace() {
+  if (busy_ || scanning_) return;
+  refreshPasswords();
+  if (paths_.isEmpty()) {
+    refreshPasswordFileValidation();
+    rebuildTable();
+    appendLog("工作区为空，已刷新密码文件匹配信息。");
+    return;
+  }
+  taskFiles_.clear();
+  taskFileSizes_.clear();
+  taskCompleted_ = 0;
+  taskElapsedMs_ = 0;
+  resumeAvailable_ = false;
+  appendLog("正在重新扫描工作区并校验密码文件…");
+  applyPaths({});
+}
+
 void FileWorkspace::rebuildTable() {
   updatePager();
   const int start = currentPage_ * pageSize_;
@@ -963,6 +1028,32 @@ void FileWorkspace::rebuildTable() {
     table_->item(row, 3)->setToolTip(typeText);
     table_->setItem(row, 5, new QTableWidgetItem(state.second));
     table_->item(row, 5)->setToolTip(state.second);
+    if (state.second == "已匹配密码文件") {
+      table_->item(row, 5)->setForeground(QBrush(QColor("#059669")));
+      table_->item(row, 5)->setBackground(QBrush(QColor("#ecfdf5")));
+    } else if (state.second == "缺失密码文件") {
+      table_->item(row, 5)->setForeground(QBrush(QColor("#d97706")));
+      table_->item(row, 5)->setBackground(QBrush(QColor("#fffbeb")));
+    } else if (state.second == "密码文件错误") {
+      table_->item(row, 5)->setForeground(QBrush(QColor("#dc2626")));
+      table_->item(row, 5)->setBackground(QBrush(QColor("#fef2f2")));
+    } else if (state.second == "密码文件缺失") {
+      table_->item(row, 5)->setForeground(QBrush(QColor("#d97706")));
+      table_->item(row, 5)->setBackground(QBrush(QColor("#fffbeb")));
+    } else if (state.second == "解密失败") {
+      table_->item(row, 5)->setForeground(QBrush(QColor("#dc2626")));
+      table_->item(row, 5)->setBackground(QBrush(QColor("#fef2f2")));
+    }
+    const QString validation = fileValidation_.value(start + row);
+    table_->setItem(row, 6, new QTableWidgetItem(validation));
+    table_->item(row, 6)->setToolTip(validation);
+    if (validation.startsWith("已匹配")) {
+      table_->item(row, 6)->setForeground(QBrush(QColor("#059669")));
+      table_->item(row, 6)->setBackground(QBrush(QColor("#ecfdf5")));
+    } else if (validation.startsWith("缺失密码文件")) {
+      table_->item(row, 6)->setForeground(QBrush(QColor("#d97706")));
+      table_->item(row, 6)->setBackground(QBrush(QColor("#fffbeb")));
+    }
     auto* progressItem = new QTableWidgetItem;
     progressItem->setData(Qt::UserRole, state.first);
     table_->setItem(row, 4, progressItem);
@@ -978,6 +1069,43 @@ void FileWorkspace::onScanProgress(int scanned, int total, const QString& curren
       .arg(currentPath).arg(scanned).arg(total));
 }
 
+void FileWorkspace::refreshPasswordFileValidation() {
+  fileValidation_.clear();
+  const QHash<QByteArray, QString> passwordIndex = PasswordService::fingerprintIndex();
+  int matchedPasswordFiles = 0;
+  int missingPasswordFiles = 0;
+  for (int index = 0; index < rowPaths_.size(); ++index) {
+    const QString& path = rowPaths_.at(index);
+    if (!encryptedFiles_.contains(path)) continue;
+    const QList<QByteArray> hashes = EncryptTools::CryptoService::passwordFileHashes(path);
+    QSet<QByteArray> uniqueHashes;
+    for (const QByteArray& hash : hashes) uniqueHashes.insert(hash);
+    int matchedCount = 0;
+    for (const QByteArray& hash : uniqueHashes) {
+      if (passwordIndex.contains(hash)) ++matchedCount;
+    }
+    const int totalCount = uniqueHashes.size();
+    const bool matched = totalCount > 0 && matchedCount == totalCount;
+    if (matched) {
+      fileValidation_[index] = totalCount > 1
+          ? QString("已匹配多个密码文件（%1）").arg(totalCount)
+          : "已匹配密码文件";
+    } else {
+      fileValidation_[index] = totalCount > 0
+          ? QString("缺失密码文件（%1/%2）").arg(matchedCount).arg(totalCount)
+          : "缺失密码文件";
+    }
+    if (matched)
+      ++matchedPasswordFiles;
+    else
+      ++missingPasswordFiles;
+  }
+  if (!encryptedFiles_.isEmpty()) {
+    appendLog(QString("密码文件匹配：已匹配 %1，缺失 %2")
+        .arg(matchedPasswordFiles).arg(missingPasswordFiles));
+  }
+}
+
 void FileWorkspace::onScanFinished(const QStringList& files, const QStringList& encryptedFiles) {
   scanning_ = false;
   if (!scanCanceled_.load()) {
@@ -991,6 +1119,7 @@ void FileWorkspace::onScanFinished(const QStringList& files, const QStringList& 
       if (!encryptedFiles_.contains(path) && hasEncryptionSuffix(path, suffix))
         decryptedFiles_.insert(path);
     }
+    refreshPasswordFileValidation();
     currentPage_ = 0;
     rebuildTable();
     updateFileCounts();
@@ -1155,7 +1284,7 @@ void FileWorkspace::refreshWorkspaceAfterTask() {
       appendFile(root);
     } else {
       const QString candidate = lastEncrypt_
-          ? outputPath(root, true, true, suffix, randomName)
+          ? outputPath(root, true, true, suffix, randomName, lastAllowEncrypted_)
           : decryptedDestinationPath(root, suffix);
       if (QFileInfo::exists(candidate)) {
         refreshedRoots.append(candidate);
@@ -1174,6 +1303,7 @@ void FileWorkspace::refreshWorkspaceAfterTask() {
     else if (hasEncryptionSuffix(path, suffix))
       decryptedFiles_.insert(path);
   }
+  refreshPasswordFileValidation();
   fileStates_.clear();
   taskFiles_.clear();
   taskFileSizes_.clear();
@@ -1194,11 +1324,10 @@ int FileWorkspace::completedTaskFileCount() const {
   int completedCount = 0;
   for (int index = 0; index < taskFiles_.size(); ++index) {
     const QString status = fileStates_.value(index, qMakePair(0, QString("待处理"))).second;
-    if (lastEncrypt_) {
-      if (status == "已完成" || status == "已加密-跳过") ++completedCount;
-    } else if (status == "已完成" || status == "跳过") {
+    if (status == "已完成" || status == "已加密-跳过" || status == "跳过" ||
+        status == "临时文件-跳过" || status == "密码文件错误" ||
+        status == "密码文件缺失" || status == "解密失败")
       ++completedCount;
-    }
   }
   return completedCount;
 }
@@ -1227,7 +1356,122 @@ void FileWorkspace::copyRowText(int row) {
   QApplication::clipboard()->setText(values.join("\t"));
 }
 
+void FileWorkspace::showEncryptedFileInfo(int row) {
+  const int index = currentPage_ * pageSize_ + row;
+  if (index < 0 || index >= rowPaths_.size()) return;
+  const QString path = rowPaths_.at(index);
+  if (!EncryptTools::CryptoService::isWxEncryptedFile(path)) return;
+
+  const QList<QList<QByteArray>> layers = EncryptTools::CryptoService::passwordFileLayers(path);
+  const QList<QString> storedNames = EncryptTools::CryptoService::passwordFileNames(path);
+  const QHash<QByteArray, QString> passwordIndex = PasswordService::fingerprintIndex();
+  const QDateTime encryptedAt = EncryptTools::CryptoService::encryptionTime(path);
+  const EncryptTools::Algorithm algorithm = EncryptTools::CryptoService::algorithm(path);
+  const int keySizeBits = EncryptTools::CryptoService::keySizeBits(path);
+  const QString algorithmText = algorithm == EncryptTools::Algorithm::AesGcm
+      ? QString("AES-%1-GCM").arg(keySizeBits)
+      : QString("AES-%1-CBC + HMAC-SHA256").arg(keySizeBits);
+  QString details;
+  details += QString("文件：%1\n大小：%2\n加密算法：%3\n密钥长度：%4 位\nPBKDF2 迭代：%5\n加密时间：%6\n加密层数：%7\n")
+      .arg(QFileInfo(path).fileName())
+      .arg(sizeText(QFileInfo(path).size()))
+      .arg(algorithmText)
+      .arg(keySizeBits)
+      .arg(EncryptTools::CryptoService::iterations(path))
+      .arg(encryptedAt.isValid() ? encryptedAt.toString("yyyy-MM-dd HH:mm:ss")
+                                 : "未记录（旧版文件）")
+      .arg(layers.size());
+
+  int nameIndex = 0;
+  for (int layerIndex = 0; layerIndex < layers.size(); ++layerIndex) {
+    const QList<QByteArray>& layer = layers.at(layerIndex);
+    details += QString("\n第 %1 层（%2 个密码文件）\n")
+        .arg(layerIndex + 1).arg(layer.size());
+    for (const QByteArray& hash : layer) {
+      const QString matchedPath = passwordIndex.value(hash);
+      const QString storedName = storedNames.value(nameIndex++);
+      const QString displayName = !matchedPath.isEmpty()
+          ? QFileInfo(matchedPath).fileName()
+          : (storedName.isEmpty() ? "未知名称（旧版文件未记录）" : storedName);
+      details += QString("密码文件：%1 [%2]\nSHA-256：%3\n")
+          .arg(displayName, matchedPath.isEmpty() ? "缺失" : "已匹配",
+               QString::fromLatin1(hash.toHex()));
+    }
+  }
+
+  QDialog dialog(this);
+  dialog.setWindowTitle("加密文件信息");
+  auto* layout = new QVBoxLayout(&dialog);
+  auto* detailsEdit = new QTextEdit(&dialog);
+  detailsEdit->setReadOnly(true);
+  detailsEdit->setPlainText(details);
+  layout->addWidget(detailsEdit);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+  layout->addWidget(buttons);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  dialog.resize(680, 460);
+  dialog.exec();
+}
+
+void FileWorkspace::showPasswordFileDetails(int row) {
+  const int index = currentPage_ * pageSize_ + row;
+  if (index < 0 || index >= rowPaths_.size()) return;
+  const QString path = rowPaths_.at(index);
+  const QList<QByteArray> hashes = EncryptTools::CryptoService::passwordFileHashes(path);
+  const QList<QString> storedNames = EncryptTools::CryptoService::passwordFileNames(path);
+  const QHash<QByteArray, QString> passwordIndex = PasswordService::fingerprintIndex();
+  QStringList lines;
+  for (int hashIndex = 0; hashIndex < hashes.size(); ++hashIndex) {
+    const QByteArray& hash = hashes.at(hashIndex);
+    const QString passwordPath = passwordIndex.value(hash);
+    if (!passwordPath.isEmpty()) {
+      lines.append(QFileInfo(passwordPath).fileName());
+    } else {
+      QString storedName = storedNames.value(hashIndex);
+      if (storedName.isEmpty()) storedName = PasswordService::knownPasswordName(hash);
+      const QString displayName = storedName.isEmpty()
+          ? "未知名称（旧版文件未记录）"
+          : storedName;
+      lines.append(QString("%1 [缺失]\nSHA-256：%2")
+          .arg(displayName, QString::fromLatin1(hash.toHex())));
+    }
+  }
+  if (lines.isEmpty()) {
+    lines.append(QString("文件：%1\n无法读取密码文件信息：文件头版本不受支持或信息损坏。")
+        .arg(QFileInfo(path).fileName()));
+  }
+
+  if (passwordDetailsPopup_) passwordDetailsPopup_->deleteLater();
+  auto* dialog = new QDialog(this);
+  passwordDetailsPopup_ = dialog;
+  dialog->setWindowFlags(Qt::ToolTip | Qt::FramelessWindowHint);
+  dialog->setAttribute(Qt::WA_ShowWithoutActivating);
+  auto* layout = new QVBoxLayout(dialog);
+  layout->setContentsMargins(8, 6, 8, 6);
+  auto* label = new QLabel(lines.join("\n\n"), dialog);
+  label->setStyleSheet(
+      "background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;"
+      "border-radius:4px;padding:6px 8px;");
+  layout->addWidget(label);
+  dialog->installEventFilter(this);
+  dialog->adjustSize();
+  const QRect bounds = window()->frameGeometry();
+  const QPoint desired = QCursor::pos() + QPoint(12, 12);
+  const int maxX = qMax(bounds.left() + 4,
+      bounds.right() - dialog->width() - 4);
+  const int maxY = qMax(bounds.top() + 4,
+      bounds.bottom() - dialog->height() - 4);
+  dialog->move(qBound(bounds.left() + 4, desired.x(), maxX),
+               qBound(bounds.top() + 4, desired.y(), maxY));
+  dialog->show();
+}
+
 bool FileWorkspace::eventFilter(QObject* watched, QEvent* event) {
+  if (passwordDetailsPopup_ && watched == passwordDetailsPopup_.data() &&
+      event->type() == QEvent::Leave) {
+    if (passwordDetailsPopup_) passwordDetailsPopup_->deleteLater();
+    return true;
+  }
   if ((watched == table_ || watched == table_->viewport()) && event->type() == QEvent::Resize)
     QTimer::singleShot(0, this, [this] { fitColumnsToViewport(); });
   if (watched == table_->horizontalHeader()->viewport() &&
@@ -1240,7 +1484,19 @@ bool FileWorkspace::eventFilter(QObject* watched, QEvent* event) {
     const auto* mouseEvent = static_cast<QMouseEvent*>(event);
     const QModelIndex index = table_->indexAt(mouseEvent->pos());
     if (index.isValid()) {
-      copyCellText(index.row(), index.column());
+      if (index.column() == 0) {
+        const int fileIndex = currentPage_ * pageSize_ + index.row();
+        if (fileIndex >= 0 && fileIndex < rowPaths_.size() &&
+            EncryptTools::CryptoService::isWxEncryptedFile(rowPaths_.at(fileIndex))) {
+          showEncryptedFileInfo(index.row());
+          event->accept();
+          return true;
+        }
+      }
+      if (index.column() == 6)
+        showPasswordFileDetails(index.row());
+      else
+        copyCellText(index.row(), index.column());
       event->accept();
       return true;
     }
@@ -1273,6 +1529,8 @@ void FileWorkspace::updateFilePath(int index, const QString& sourcePath,
   decryptedFiles_.remove(sourcePath);
   if (lastEncrypt_)
     encryptedFiles_.insert(outputPath);
+  else if (EncryptTools::CryptoService::isWxEncryptedFile(outputPath))
+    encryptedFiles_.insert(outputPath);
   else if (hasEncryptionSuffix(outputPath, suffixCombo_->currentText().trimmed()))
     decryptedFiles_.insert(outputPath);
 
@@ -1290,8 +1548,10 @@ void FileWorkspace::updateFilePath(int index, const QString& sourcePath,
     }
     if (QTableWidgetItem* item = table_->item(row, 2))
       item->setText(sizeText(info.size()));
-    if (QTableWidgetItem* item = table_->item(row, 3))
-      item->setText(lastEncrypt_ ? "已加密" : "已解密");
+    if (QTableWidgetItem* item = table_->item(row, 3)) {
+      const bool outputEncrypted = EncryptTools::CryptoService::isWxEncryptedFile(outputPath);
+      item->setText(outputEncrypted ? "已加密" : "已解密");
+    }
   }
   updateFileCounts();
 }
@@ -1312,6 +1572,25 @@ void FileWorkspace::updateFileStatus(int index, const QString& status) {
   if (QTableWidgetItem* item = table_->item(row, 5)) {
     item->setText(status);
     item->setToolTip(status);
+    if (status == "已匹配密码文件") {
+      item->setForeground(QBrush(QColor("#059669")));
+      item->setBackground(QBrush(QColor("#ecfdf5")));
+    } else if (status == "缺失密码文件") {
+      item->setForeground(QBrush(QColor("#d97706")));
+      item->setBackground(QBrush(QColor("#fffbeb")));
+    } else if (status == "密码文件错误") {
+      item->setForeground(QBrush(QColor("#dc2626")));
+      item->setBackground(QBrush(QColor("#fef2f2")));
+    } else if (status == "密码文件缺失") {
+      item->setForeground(QBrush(QColor("#d97706")));
+      item->setBackground(QBrush(QColor("#fffbeb")));
+    } else if (status == "解密失败") {
+      item->setForeground(QBrush(QColor("#dc2626")));
+      item->setBackground(QBrush(QColor("#fef2f2")));
+    } else {
+      item->setForeground(QBrush());
+      item->setBackground(QBrush());
+    }
   }
 }
 
@@ -1325,30 +1604,46 @@ void FileWorkspace::updateOverallProgress(int completed, int total, qint64 compl
   const qint64 progressDone = useBytes
       ? qBound<qint64>(0, completedBytes, totalBytes)
       : qBound(0, completed, total);
-  const int percent = progressTotal > 0
+  const int filePercent = total > 0 ? qBound(0, completed * 100 / total, 100) : 0;
+  const int dataPercent = progressTotal > 0
       ? static_cast<int>(static_cast<double>(progressDone) * 100.0 / progressTotal)
-      : 0;
-  totalProgress_->setValue(percent);
+      : filePercent;
+  const int combinedPercent = EncryptTools::combinedProgressPercent(
+      completed, total, completedBytes, totalBytes);
+  totalProgress_->setValue(combinedPercent);
   QString estimate = "--:--";
-  if (progressTotal > 0 && progressDone >= progressTotal) {
+  const bool allFilesCompleted = total > 0 && completed >= total;
+  const bool allBytesCompleted = !useBytes || completedBytes >= totalBytes;
+  if (allFilesCompleted && allBytesCompleted) {
     estimate = "即将完成";
   } else if (remainingMilliseconds >= 0) {
     const int safeMilliseconds = static_cast<int>(qMin<qint64>(
         remainingMilliseconds, std::numeric_limits<int>::max()));
     estimate = QTime(0, 0).addMSecs(safeMilliseconds).toString("HH:mm:ss");
-  } else if (progressDone > 0 && elapsedMilliseconds > 0) {
-    const double bytesPerMillisecond = static_cast<double>(progressDone) / elapsedMilliseconds;
-    const qint64 fallbackRemainingMs = static_cast<qint64>(
-        (progressTotal - progressDone) / bytesPerMillisecond);
+  } else if ((progressDone > 0 || completed > 0) && elapsedMilliseconds > 0) {
+    qint64 fallbackRemainingMs = 0;
+    if (useBytes && progressDone < progressTotal) {
+      const double bytesPerMillisecond = static_cast<double>(progressDone) /
+                                         elapsedMilliseconds;
+      if (bytesPerMillisecond > 0.0)
+        fallbackRemainingMs = static_cast<qint64>(
+            (progressTotal - progressDone) / bytesPerMillisecond);
+    }
+    if (total > completed) {
+      const qint64 fileRemainingMs = elapsedMilliseconds * (total - completed) /
+                                     qMax(1, completed);
+      fallbackRemainingMs = qMax(fallbackRemainingMs, fileRemainingMs);
+    }
     const int safeMilliseconds = static_cast<int>(qMin<qint64>(
         fallbackRemainingMs, std::numeric_limits<int>::max()));
     estimate = QTime(0, 0).addMSecs(safeMilliseconds).toString("HH:mm:ss");
   } else if (total > 0) {
     estimate = "计算中";
   }
-  const int displayCompleted = completedTaskFileCount();
-  totalProgressLabel_->setText(QString("总进度 %1/%2（%3%） 剩余 %4")
-      .arg(displayCompleted).arg(total).arg(percent).arg(estimate));
+  const int displayCompleted = qBound(0, completed, total);
+  totalProgressLabel_->setText(QString("文件 %1/%2（%3%） · 数据 %4% · 综合 %5% · 剩余 %6")
+      .arg(displayCompleted).arg(total).arg(filePercent).arg(dataPercent)
+      .arg(combinedPercent).arg(estimate));
 }
 
 void FileWorkspace::dragEnterEvent(QDragEnterEvent* event) {
@@ -1395,6 +1690,7 @@ void FileWorkspace::clearList() {
   taskElapsedMs_ = 0;
   encryptedFiles_.clear();
   decryptedFiles_.clear();
+  fileValidation_.clear();
   fileStates_.clear();
   completionLabel_->hide();
   QFile::remove(AppPaths::taskProgressPath());
@@ -1407,11 +1703,32 @@ void FileWorkspace::clearList() {
   totalProgressLabel_->hide();
 }
 
-QString FileWorkspace::selectedPassword(QByteArray& fingerprint) const {
-  QString path = passwordCombo_->currentData().toString();
-  if (path.isEmpty()) throw std::runtime_error("请选择密码文件。");
-  fingerprint = PasswordService::fingerprint(path);
-  return PasswordService::load(path);
+QString FileWorkspace::selectedPasswords(QList<QByteArray>& fingerprints, QStringList& names) const {
+  if (selectedPasswordPaths_.isEmpty()) throw std::runtime_error("请选择密码文件。");
+  struct Entry {
+    QByteArray hash;
+    QString password;
+    QString name;
+  };
+  QList<Entry> entries;
+  for (const QString& path : selectedPasswordPaths_) {
+    const QByteArray hash = PasswordService::fingerprint(path);
+    if (hash.isEmpty()) throw std::runtime_error("无法读取密码文件。");
+    PasswordService::rememberPasswordFile(hash, QFileInfo(path).fileName());
+    entries.append({hash, PasswordService::load(path), QFileInfo(path).fileName()});
+  }
+  std::sort(entries.begin(), entries.end(), [](const Entry& first, const Entry& second) {
+    return first.hash < second.hash;
+  });
+  fingerprints.clear();
+  names.clear();
+  QStringList passwords;
+  for (const auto& entry : entries) {
+    fingerprints.append(entry.hash);
+    names.append(entry.name);
+    passwords.append(entry.password);
+  }
+  return PasswordService::combinePasswords(passwords);
 }
 
 void FileWorkspace::startEncrypt() { runTask(true); }
@@ -1484,6 +1801,73 @@ void FileWorkspace::runTask(bool encrypt, bool resume) {
       QMessageBox::warning(this, "提示", "没有可处理的文件。");
       return;
     }
+  }
+
+  const QHash<QByteArray, QString> passwordFilesByHash = PasswordService::fingerprintIndex();
+  bool allowEncrypted = false;
+  bool allowTemporary = false;
+  if (encrypt) {
+    int temporaryCount = 0;
+    int encryptedCount = 0;
+    int missingPasswordCount = 0;
+    for (int index = startIndex; index < files.size(); ++index) {
+      if (isTemporaryEncryptionFile(files.at(index)))
+        ++temporaryCount;
+      if (EncryptTools::CryptoService::isWxEncryptedFile(files.at(index))) {
+        ++encryptedCount;
+        const QList<QList<QByteArray>> layers =
+            EncryptTools::CryptoService::passwordFileLayers(files.at(index));
+        bool missing = layers.isEmpty();
+        for (const QList<QByteArray>& layer : layers) {
+          for (const QByteArray& hash : layer) {
+            if (!passwordFilesByHash.contains(hash)) missing = true;
+          }
+        }
+        if (missing) ++missingPasswordCount;
+      }
+    }
+    if (missingPasswordCount > 0) {
+      QMessageBox::warning(this, "禁止二次加密",
+          QString("检测到 %1 个已加密文件缺少对应密码文件，已禁止二次加密。\n"
+                  "请先导入完整密码文件后重试。").arg(missingPasswordCount));
+      return;
+    }
+    if (temporaryCount > 0) {
+      QMessageBox prompt(this);
+      prompt.setWindowTitle("检测到临时残留文件");
+      prompt.setText(QString("当前列表中有 %1 个临时残留文件"
+                             "（.decrypting.tmp / .encrypting.tmp）。\n\n"
+                             "这些文件通常是加密或解密中断后残留的文件，"
+                             "继续加密可能生成无效文件。建议跳过。")
+                         .arg(temporaryCount));
+      QPushButton* skipTemporaryButton = prompt.addButton("跳过临时文件", QMessageBox::RejectRole);
+      QPushButton* encryptTemporaryButton = prompt.addButton("仍然加密临时文件", QMessageBox::AcceptRole);
+      prompt.addButton("取消", QMessageBox::DestructiveRole);
+      prompt.setDefaultButton(skipTemporaryButton);
+      prompt.exec();
+      if (prompt.clickedButton() == encryptTemporaryButton)
+        allowTemporary = true;
+      else if (prompt.clickedButton() != skipTemporaryButton)
+        return;
+    }
+    if (encryptedCount > 0) {
+      QMessageBox prompt(this);
+      prompt.setWindowTitle("确认二次或多重加密");
+      prompt.setText(QString("检测到 %1 个已加密文件。\n\n"
+                             "确认继续后，将在现有文件上增加一层加密并叠加后缀。"
+                             "解密时会自动识别并逐层解密。")
+                         .arg(encryptedCount));
+      QPushButton* cancelButton = prompt.addButton("取消", QMessageBox::RejectRole);
+      QPushButton* confirmButton = prompt.addButton("确认继续加密", QMessageBox::AcceptRole);
+      prompt.setDefaultButton(cancelButton);
+      prompt.exec();
+      if (prompt.clickedButton() != confirmButton)
+        return;
+      allowEncrypted = true;
+    }
+  }
+
+  if (!resume) {
     taskFiles_ = files;
     taskFileSizes_.resize(files.size());
     for (int index = 0; index < files.size(); ++index)
@@ -1496,13 +1880,20 @@ void FileWorkspace::runTask(bool encrypt, bool resume) {
   }
 
   bool hasProcessableFile = false;
-  bool needsPassword = !encrypt;
+  bool needsPassword = encrypt;
   for (int index = startIndex; index < files.size(); ++index) {
+    if (isTemporaryEncryptionFile(files.at(index)) && !allowTemporary) continue;
     const bool encrypted = EncryptTools::CryptoService::isWxEncryptedFile(files.at(index));
-    if ((encrypt && !encrypted) || (!encrypt && encrypted)) {
+    if ((encrypt && (!encrypted || allowEncrypted)) || (!encrypt && encrypted)) {
       hasProcessableFile = true;
-      if (encrypt) needsPassword = true;
-      break;
+      if (encrypt) {
+        needsPassword = true;
+        break;
+      }
+      if (EncryptTools::CryptoService::passwordFileLayers(files.at(index)).value(0).isEmpty()) {
+        needsPassword = true;
+        break;
+      }
     }
   }
   if (!hasProcessableFile) {
@@ -1512,11 +1903,12 @@ void FileWorkspace::runTask(bool encrypt, bool resume) {
     return;
   }
 
-  QByteArray fingerprint;
+  QList<QByteArray> fingerprints;
+  QStringList passwordNames;
   QString password;
   if (needsPassword) {
     try {
-      password = selectedPassword(fingerprint);
+      password = selectedPasswords(fingerprints, passwordNames);
     } catch (const std::exception& error) {
       QMessageBox::warning(this, "提示", error.what());
       return;
@@ -1531,11 +1923,21 @@ void FileWorkspace::runTask(bool encrypt, bool resume) {
   const auto algorithm = algorithmCombo_->currentIndex() == 0
                            ? EncryptTools::Algorithm::AesGcm : EncryptTools::Algorithm::AesCbc;
   saveSettings();
-  Logger::writeInternal(QString("Task started: mode=%1 algorithm=%2 suffix=%3 overwrite=%4 recursive=%5 random=%6 pageSize=%7 password=%8 resume=%9")
+  Logger::writeInternal(QString("Task started: mode=%1 algorithm=%2 suffix=%3 overwrite=%4 recursive=%5 random=%6 pageSize=%7 password=%8 resume=%9 allowEncrypted=%10 allowTemporary=%11")
       .arg(encrypt ? "encrypt" : "decrypt").arg(algorithmCombo_->currentText()).arg(suffix)
       .arg(inPlace).arg(recursiveCheck_->isChecked()).arg(randomName).arg(pageSize_)
-      .arg(passwordCombo_->currentData().toString()).arg(resume));
+      .arg(selectedPasswordPaths_.join(";")).arg(resume).arg(allowEncrypted)
+      .arg(allowTemporary));
   lastEncrypt_ = encrypt;
+  lastAllowEncrypted_ = false;
+  if (encrypt) {
+    for (int index = startIndex; index < files.size(); ++index) {
+      if (EncryptTools::CryptoService::isWxEncryptedFile(files.at(index))) {
+        lastAllowEncrypted_ = true;
+        break;
+      }
+    }
+  }
   taskStateLabel_->setText(encrypt ? "正在加密中" : "正在解密中");
   taskStateLabel_->show();
   resumeAvailable_ = false;
@@ -1547,11 +1949,17 @@ void FileWorkspace::runTask(bool encrypt, bool resume) {
     appendLog(QString("加密参数: %1, 后缀: %2, 输出: %3")
         .arg(algorithmCombo_->currentText(), suffix,
              inPlace ? "覆盖源文件（原文件名加后缀）" : "新文件"));
+  if (lastAllowEncrypted_)
+    appendLog("已允许二次加密：后缀将叠加，解密需要执行两次。");
+  if (allowTemporary)
+    appendLog("已允许加密临时残留文件。");
 
   const QVector<qint64> fileSizes = taskFileSizes_;
+  const QSet<QString> encryptedSnapshot = encryptedFiles_;
   QThreadPool::globalInstance()->start([this, encrypt, files, fileSizes, startIndex, completedBefore,
                                         elapsedBefore, inPlace, randomName, suffix, algorithm,
-                                        fingerprint, password] {
+                                        fingerprints, passwordNames, password, encryptedSnapshot, allowEncrypted,
+                                        allowTemporary, passwordFilesByHash] {
     try {
       EncryptTools::CryptoService crypto;
       QElapsedTimer elapsedTimer;
@@ -1564,13 +1972,24 @@ void FileWorkspace::runTask(bool encrypt, bool resume) {
       qint64 completedBytesBefore = 0;
       for (int index = 0; index < startIndex; ++index)
         completedBytesBefore += fileSizes.at(index);
-      TaskEtaEstimator etaEstimator;
-      auto estimateRemaining = [&](int nextIndex, qint64 currentRemainingBytes,
+      EncryptTools::TaskEtaEstimator etaEstimator;
+      int remainingProcessableFiles = 0;
+      for (int index = startIndex; index < files.size(); ++index) {
+        if (isTemporaryEncryptionFile(files.at(index)) && !allowTemporary) continue;
+        const bool encrypted = encryptedSnapshot.contains(files.at(index));
+        if ((encrypt && (!encrypted || allowEncrypted)) || (!encrypt && encrypted))
+          ++remainingProcessableFiles;
+      }
+      auto estimateRemaining = [&](int nextIndex, int remainingFiles,
+                                   qint64 currentRemainingBytes,
                                    bool currentActive, qint64 currentProcessedBytes = 0,
                                    qint64 currentElapsedMs = 0) {
-        if (nextIndex >= files.size()) return qint64{0};
-        const int remainingFiles = qMax(0, files.size() - nextIndex - 1);
-        return etaEstimator.remainingMs(suffixBytes[nextIndex + 1], remainingFiles,
+        const qint64 futureBytes = nextIndex < files.size()
+            ? suffixBytes[nextIndex + 1]
+            : 0;
+        if (futureBytes <= 0 && remainingFiles <= 0 && !currentActive)
+          return qint64{0};
+        return etaEstimator.remainingMs(futureBytes, remainingFiles,
             currentRemainingBytes, currentActive, currentProcessedBytes,
             currentElapsedMs, systemCpuLoad());
       };
@@ -1578,7 +1997,8 @@ void FileWorkspace::runTask(bool encrypt, bool resume) {
         emit overallProgressChanged(done, files.size(), doneBytes, totalBytes,
             elapsedBefore + elapsedTimer.elapsed(), remainingMs);
       };
-      reportOverall(completedBefore, completedBytesBefore);
+      reportOverall(completedBefore, completedBytesBefore,
+          estimateRemaining(startIndex, remainingProcessableFiles, 0, false));
       qint64 completedBytes = completedBytesBefore;
       qint64 lastOverallReportMs = 0;
       int completed = completedBefore;
@@ -1590,18 +2010,39 @@ void FileWorkspace::runTask(bool encrypt, bool resume) {
           for (int remaining = index; remaining < files.size(); ++remaining)
             emit fileStatusChanged(remaining, "已停止");
           emit logMessage("任务已停止。");
-          reportOverall(index, completedBytes, estimateRemaining(index, 0, false));
+          reportOverall(index, completedBytes,
+              estimateRemaining(index, remainingProcessableFiles, 0, false));
           break;
         }
 
         const bool alreadyEncrypted = EncryptTools::CryptoService::isWxEncryptedFile(file);
-        if (encrypt && alreadyEncrypted) {
+        const bool temporaryFile = isTemporaryEncryptionFile(file);
+        const bool expectedEncrypted = encryptedSnapshot.contains(file);
+        const bool actualProcessable = (!temporaryFile || allowTemporary) &&
+            (encrypt ? (!alreadyEncrypted || allowEncrypted) : alreadyEncrypted);
+        const bool expectedProcessable = (!temporaryFile || allowTemporary) &&
+            (encrypt ? (!expectedEncrypted || allowEncrypted) : expectedEncrypted);
+        if (actualProcessable != expectedProcessable)
+          remainingProcessableFiles += actualProcessable ? 1 : -1;
+        remainingProcessableFiles = qMax(0, remainingProcessableFiles);
+        if (temporaryFile && !allowTemporary) {
+          emit fileProgressChanged(index, 100);
+          emit fileStatusChanged(index, "临时文件-跳过");
+          emit logMessage(QString("临时残留文件跳过: %1").arg(file));
+          ++completed;
+          completedBytes += fileSize;
+          reportOverall(index + 1, completedBytes,
+              estimateRemaining(index + 1, remainingProcessableFiles, 0, false));
+          continue;
+        }
+        if (encrypt && alreadyEncrypted && !allowEncrypted) {
           emit fileProgressChanged(index, 100);
           emit fileStatusChanged(index, "已加密-跳过");
           emit logMessage(QString("已加密文件跳过: %1").arg(file));
           ++completed;
           completedBytes += fileSize;
-          reportOverall(index + 1, completedBytes, estimateRemaining(index + 1, 0, false));
+          reportOverall(index + 1, completedBytes,
+              estimateRemaining(index + 1, remainingProcessableFiles, 0, false));
           continue;
         }
         if (!encrypt && !alreadyEncrypted) {
@@ -1609,10 +2050,12 @@ void FileWorkspace::runTask(bool encrypt, bool resume) {
           emit fileStatusChanged(index, "跳过");
           ++skipped;
           completedBytes += fileSize;
-          reportOverall(index + 1, completedBytes, estimateRemaining(index + 1, 0, false));
+          reportOverall(index + 1, completedBytes,
+              estimateRemaining(index + 1, remainingProcessableFiles, 0, false));
           continue;
         }
 
+        remainingProcessableFiles = qMax(0, remainingProcessableFiles - 1);
         emit fileStatusChanged(index, "处理中");
         emit fileProgressChanged(index, 0);
         emit logMessage(QString("处理第 %1/%2 个文件: %3").arg(index + 1).arg(files.size()).arg(file));
@@ -1627,53 +2070,128 @@ void FileWorkspace::runTask(bool encrypt, bool resume) {
           const qint64 elapsedMs = elapsedTimer.elapsed();
           if (elapsedMs - lastOverallReportMs >= 100) {
             reportOverall(index, completedBytes + fileProcessed,
-                estimateRemaining(index, qMax<qint64>(0, fileSize - fileProcessed), true,
+                estimateRemaining(index, remainingProcessableFiles,
+                    qMax<qint64>(0, fileSize - fileProcessed), true,
                     fileProcessed, fileTimer.elapsed()));
             lastOverallReportMs = elapsedMs;
           }
         };
 
-        const QString output = outputPath(file, encrypt, inPlace, suffix, randomName);
-        const bool encryptToSameName = encrypt && output == file + ".encrypting.tmp";
-        QString finalOutput = encryptToSameName
-            ? file
-            : (!encrypt && inPlace ? decryptedDestinationPath(file, suffix) : output);
-        emit logMessage(QString("%1: %2").arg(encrypt ? "加密" : "解密", file));
         fileTimer.start();
+        bool cryptoCompleted = false;
+        QString activeOutput;
+        QString finalOutput = file;
         try {
           if (encrypt) {
+            const bool secondaryEncrypt = alreadyEncrypted;
+            const QString output = outputPath(file, true, inPlace, suffix, randomName,
+                                              secondaryEncrypt);
+            const bool encryptToSameName = output == file + ".encrypting.tmp";
+            activeOutput = output;
+            finalOutput = encryptToSameName ? file : output;
+            emit logMessage(QString("%1: %2").arg(secondaryEncrypt ? "二次加密" : "加密", file));
             crypto.encryptFile(file, output, algorithm, password,
                                EncryptTools::CryptoService::DefaultIterations,
-                               EncryptTools::CryptoService::DefaultKeySizeBits, fingerprint,
-                               reportProgress, {}, [this] { return cancelRequested_.load(); });
-          } else {
-            crypto.decryptFile(file, output, password, fingerprint, reportProgress, {},
-                               [this] { return cancelRequested_.load(); });
-          }
-          if (!encrypt && !inPlace) {
-            const QString originalPath = decryptedDestinationPath(file, suffix);
-            if (output.compare(originalPath, Qt::CaseInsensitive) != 0 &&
-                QFileInfo::exists(originalPath) && filesIdentical(output, originalPath)) {
-              finalOutput = originalPath;
-              if (!QFile::remove(output))
-                throw std::runtime_error("清理临时解密文件失败。");
-              emit logMessage(QString("原文件已存在且内容一致，复用: %1").arg(originalPath));
-            }
-          }
-          if (inPlace) {
-            if (encrypt) {
+                               EncryptTools::CryptoService::DefaultKeySizeBits, fingerprints,
+                               reportProgress, {}, [this] { return cancelRequested_.load(); },
+                               passwordNames);
+            cryptoCompleted = true;
+            if (inPlace) {
               if (encryptToSameName) {
                 if (!replaceFileAtomically(output, file))
                   throw std::runtime_error("替换原文件失败。");
               } else if (!removeFileAllowingReadOnly(file)) {
                 throw std::runtime_error("加密文件已生成，但删除源文件失败。");
               }
-            } else {
-              if (!replaceFileAtomically(output, finalOutput))
-                throw std::runtime_error("替换原文件失败。");
-              if (finalOutput.compare(file, Qt::CaseInsensitive) != 0 &&
-                  !removeFileAllowingReadOnly(file))
-                throw std::runtime_error("解密文件已生成，但删除原加密文件失败。");
+            }
+          } else {
+            QString currentInput = file;
+            int layer = 0;
+            QString layerFailureStatus;
+            while (EncryptTools::CryptoService::isWxEncryptedFile(currentInput)) {
+              if (cancelRequested_.load())
+                throw std::runtime_error("任务已取消。");
+              ++layer;
+              QString layerPassword = password;
+              QList<QByteArray> layerFingerprints = fingerprints;
+              const QList<QList<QByteArray>> headerLayers =
+                  EncryptTools::CryptoService::passwordFileLayers(currentInput);
+              if (!headerLayers.isEmpty() && !headerLayers.constFirst().isEmpty()) {
+                layerFingerprints = headerLayers.constFirst();
+                std::sort(layerFingerprints.begin(), layerFingerprints.end());
+                QStringList layerPasswords;
+                bool missing = false;
+                try {
+                  for (const QByteArray& hash : layerFingerprints) {
+                    const auto matched = passwordFilesByHash.constFind(hash);
+                    if (matched == passwordFilesByHash.cend()) {
+                      missing = true;
+                      break;
+                    }
+                    const QString matchedPassword = PasswordService::load(matched.value());
+                    if (matchedPassword.isEmpty() ||
+                        PasswordService::fingerprint(matched.value()) != hash)
+                      throw std::runtime_error("密码文件校验失败。");
+                    layerPasswords.append(matchedPassword);
+                  }
+                } catch (const std::exception& error) {
+                  layerFailureStatus = "密码文件错误";
+                  emit logMessage(QString("第 %1 层密码文件错误: %2 (%3)")
+                                      .arg(layer).arg(currentInput,
+                                          QString::fromUtf8(error.what())));
+                  break;
+                }
+                if (missing) {
+                  layerFailureStatus = "解密失败";
+                  emit logMessage(QString("第 %1 层密码文件缺失: %2").arg(layer).arg(currentInput));
+                  break;
+                }
+                layerPassword = PasswordService::combinePasswords(layerPasswords);
+                emit logMessage(QString("第 %1 层自动匹配 %2 个密码文件")
+                                    .arg(layer).arg(layerFingerprints.size()));
+              }
+
+              const QString output = outputPath(currentInput, false, inPlace, suffix,
+                                                false, false);
+              QString layerFinalOutput = inPlace
+                  ? decryptedDestinationPath(currentInput, suffix)
+                  : output;
+              activeOutput = output;
+              cryptoCompleted = false;
+              emit logMessage(QString("解密第 %1 层: %2").arg(layer).arg(currentInput));
+              crypto.decryptFile(currentInput, output, layerPassword, layerFingerprints,
+                                 reportProgress, {}, [this] { return cancelRequested_.load(); });
+              cryptoCompleted = true;
+              if (!inPlace) {
+                const QString originalPath = decryptedDestinationPath(currentInput, suffix);
+                if (output.compare(originalPath, Qt::CaseInsensitive) != 0 &&
+                    QFileInfo::exists(originalPath) && filesIdentical(output, originalPath)) {
+                  layerFinalOutput = originalPath;
+                  if (!QFile::remove(output))
+                    throw std::runtime_error("清理临时解密文件失败。");
+                  emit logMessage(QString("原文件已存在且内容一致，复用: %1").arg(originalPath));
+                }
+              } else {
+                if (!replaceFileAtomically(output, layerFinalOutput))
+                  throw std::runtime_error("替换原文件失败。");
+                if (layerFinalOutput.compare(currentInput, Qt::CaseInsensitive) != 0 &&
+                    !removeFileAllowingReadOnly(currentInput))
+                  throw std::runtime_error("解密文件已生成，但删除原加密文件失败。");
+              }
+              finalOutput = layerFinalOutput;
+              currentInput = layerFinalOutput;
+              emit logMessage(QString("第 %1 层解密完成: %2").arg(layer).arg(currentInput));
+            }
+            if (!layerFailureStatus.isEmpty()) {
+              if (currentInput.compare(file, Qt::CaseInsensitive) != 0)
+                emit filePathChanged(index, file, currentInput);
+              emit fileProgressChanged(index, 100);
+              emit fileStatusChanged(index, layerFailureStatus);
+              ++skipped;
+              completedBytes += fileSize;
+              reportOverall(index + 1, completedBytes,
+                  estimateRemaining(index + 1, remainingProcessableFiles, 0, false));
+              continue;
             }
           }
           etaEstimator.addSample(fileSize, fileTimer.elapsed(), systemCpuLoad());
@@ -1683,20 +2201,39 @@ void FileWorkspace::runTask(bool encrypt, bool resume) {
           emit fileStatusChanged(index, "已完成");
           ++completed;
           completedBytes += fileSize;
-          reportOverall(index + 1, completedBytes, estimateRemaining(index + 1, 0, false));
+          reportOverall(index + 1, completedBytes,
+              estimateRemaining(index + 1, remainingProcessableFiles, 0, false));
         } catch (const std::exception& error) {
+          const QString errorText = QString::fromUtf8(error.what());
+          if (!encrypt && finalOutput.compare(file, Qt::CaseInsensitive) != 0 &&
+              QFileInfo::exists(finalOutput))
+            emit filePathChanged(index, file, finalOutput);
           if (cancelRequested_.load()) {
-            QFile::remove(output);
+            if (!activeOutput.isEmpty()) QFile::remove(activeOutput);
             emit fileStatusChanged(index, "已停止");
             emit logMessage(QString("已停止: %1").arg(file));
             reportOverall(index, completedBytes + fileProcessed,
-                estimateRemaining(index, qMax<qint64>(0, fileSize - fileProcessed), true,
+                estimateRemaining(index, remainingProcessableFiles,
+                    qMax<qint64>(0, fileSize - fileProcessed), true,
                     fileProcessed, fileTimer.elapsed()));
             break;
           }
+          if (!cryptoCompleted && !activeOutput.isEmpty()) QFile::remove(activeOutput);
+          if (!encrypt && (errorText.contains("密码") || errorText.contains("认证") ||
+                           errorText.contains("完整性校验") ||
+                           errorText.contains("解密失败"))) {
+            emit fileStatusChanged(index, "密码文件错误");
+            emit logMessage(QString("密码文件错误，已跳过: %1 (%2)").arg(file, errorText));
+            ++skipped;
+            completedBytes += fileSize;
+            reportOverall(index + 1, completedBytes,
+                estimateRemaining(index + 1, remainingProcessableFiles, 0, false));
+            continue;
+          }
           emit fileStatusChanged(index, "失败");
-          emit logMessage(QString("失败: %1 (%2)").arg(file, error.what()));
-          reportOverall(index + 1, completedBytes, estimateRemaining(index + 1, 0, false));
+          emit logMessage(QString("失败: %1 (%2)").arg(file, errorText));
+          reportOverall(index + 1, completedBytes,
+              estimateRemaining(index + 1, remainingProcessableFiles, 0, false));
         }
       }
       if (!cancelRequested_.load()) {

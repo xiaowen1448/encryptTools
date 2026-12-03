@@ -60,7 +60,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     "QComboBox:focus { border-color: #2563eb; }"
     "QGroupBox { margin-top: 10px; padding: 10px; border: 1px solid #e2e8f0; border-radius: 8px; font-weight: 600; }"
     "QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 10px; padding: 0 4px; color: #334155; }"
-    "QCheckBox { spacing: 6px; }");
+    "QCheckBox { spacing: 6px; }"
+    "QScrollBar:vertical { background: transparent; width: 8px; margin: 2px 2px 2px 0; }"
+    "QScrollBar::handle:vertical { background: #cbd5e1; min-height: 20px; border-radius: 3px; }"
+    "QScrollBar::handle:vertical:hover { background: #94a3b8; }"
+    "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+    "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }"
+    "QScrollBar:horizontal { background: transparent; height: 8px; margin: 0 2px 2px 2px; }"
+    "QScrollBar::handle:horizontal { background: #cbd5e1; min-width: 20px; border-radius: 3px; }"
+    "QScrollBar::handle:horizontal:hover { background: #94a3b8; }"
+    "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }"
+    "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; }");
 
   auto* central = new QWidget(this);
   qApp->installEventFilter(this);
@@ -484,5 +494,5 @@ void MainWindow::showHelp() {
 
 void MainWindow::showAbout() {
   QMessageBox::about(this, "关于",
-    "encryptTools 4.5.2\n\n跨平台安全文件工作台\nQt 6 · OpenSSL · AES-256-GCM\n\n支持 Windows、Ubuntu / Linux 与 macOS。");
+    "encryptTools 4.5.3\n\n跨平台安全文件工作台\nQt 6 · OpenSSL · AES-256-GCM\n\n支持 Windows、Ubuntu / Linux 与 macOS。");
 }
