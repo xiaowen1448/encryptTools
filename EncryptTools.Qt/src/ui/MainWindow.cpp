@@ -10,10 +10,12 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QCloseEvent>
+#include <QColor>
 #include <QDesktopServices>
 #include <QEvent>
 #include <QFile>
 #include <QFileInfo>
+#include <QFont>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QCursor>
@@ -23,6 +25,8 @@
 #include <QListWidgetItem>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QPalette>
+#include <QPainter>
 #include <QPixmap>
 #include <QPushButton>
 #include <QScreen>
@@ -35,6 +39,67 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+
+namespace {
+#ifdef Q_OS_WIN
+class NativeCaptionButton : public QToolButton {
+public:
+  enum class Kind { Minimize, Maximize, Close };
+
+  NativeCaptionButton(Kind kind, QWidget* parent)
+    : QToolButton(parent), kind_(kind) {
+    const qreal scale = qMax(1.0, devicePixelRatioF());
+    const uint dpi = qMax(96u, static_cast<uint>(qRound(scale * 96.0)));
+    nativeSize_ = QSize(qMax(32, qRound(GetSystemMetricsForDpi(SM_CXSIZE, dpi) / scale)),
+                        qMax(22, qRound(GetSystemMetricsForDpi(SM_CYSIZE, dpi) / scale)));
+    setFixedSize(nativeSize_);
+    setFocusPolicy(Qt::NoFocus);
+    setCursor(Qt::ArrowCursor);
+    setAttribute(Qt::WA_Hover);
+    setAttribute(Qt::WA_OpaquePaintEvent);
+    setStyleSheet("QToolButton { background: transparent; border: none; padding: 0; margin: 0; }");
+  }
+
+  void setRestored(bool restored) {
+    if (restored_ == restored) return;
+    restored_ = restored;
+    update();
+  }
+
+protected:
+  QSize sizeHint() const override { return nativeSize_; }
+
+  void paintEvent(QPaintEvent*) override {
+    QPainter painter(this);
+    if (isEnabled() && (underMouse() || isDown())) {
+      QColor hover = kind_ == Kind::Close
+          ? (isDown() ? QColor(164, 29, 29) : QColor(196, 43, 28))
+          : (isDown() ? QColor(212, 212, 212) : QColor(233, 233, 233));
+      painter.fillRect(rect(), hover);
+    }
+    painter.setPen(kind_ == Kind::Close
+        ? (isEnabled() && (underMouse() || isDown()) ? QColor(Qt::white)
+                                                    : palette().color(QPalette::Text))
+        : QColor(95, 99, 104));
+    QFont font("Segoe UI", 9);
+    painter.setFont(font);
+    const QString text = kind_ == Kind::Close ? "×"
+        : kind_ == Kind::Minimize ? "−"
+        : restored_ ? "❐" : "□";
+    painter.drawText(rect(), Qt::AlignCenter, text);
+  }
+
+private:
+  Kind kind_;
+  QSize nativeSize_;
+  bool restored_ = false;
+};
+#endif
+}
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   setWindowFlags(Qt::FramelessWindowHint | Qt::Window);
@@ -99,7 +164,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   titleLayout->setSpacing(12);
 #endif
 
+#ifdef Q_OS_WIN
+  auto* minimizeButton = new NativeCaptionButton(NativeCaptionButton::Kind::Minimize, titleBar_);
+#else
   auto* minimizeButton = new QToolButton(titleBar_);
+#endif
 #ifdef Q_OS_MACOS
   minimizeButton->setText("−");
   minimizeButton->setObjectName("minimizeButton");
@@ -108,11 +177,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   minimizeButton->setIcon(style()->standardIcon(QStyle::SP_TitleBarMinButton));
   minimizeButton->setIconSize(QSize(18, 18));
   minimizeButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
-  minimizeButton->setFixedSize(56, 52);
+#ifndef Q_OS_WIN
+  minimizeButton->setFixedSize(46, 32);
+#endif
 #endif
   minimizeButton->setFocusPolicy(Qt::NoFocus);
   minimizeButton->setAccessibleName("最小化");
+#ifdef Q_OS_WIN
+  auto* maximizeButton = new NativeCaptionButton(NativeCaptionButton::Kind::Maximize, titleBar_);
+#else
   auto* maximizeButton = new QToolButton(titleBar_);
+#endif
 #ifdef Q_OS_MACOS
   maximizeButton->setText("+");
   maximizeButton->setObjectName("maximizeButton");
@@ -122,11 +197,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   maximizeButton->setIconSize(QSize(18, 18));
   maximizeButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
   maximizeButton->setObjectName("maximizeButton");
-  maximizeButton->setFixedSize(56, 52);
+#ifndef Q_OS_WIN
+  maximizeButton->setFixedSize(46, 32);
+#endif
 #endif
   maximizeButton->setFocusPolicy(Qt::NoFocus);
   maximizeButton->setAccessibleName("最大化或还原");
+#ifdef Q_OS_WIN
+  auto* closeButton = new NativeCaptionButton(NativeCaptionButton::Kind::Close, titleBar_);
+#else
   auto* closeButton = new QToolButton(titleBar_);
+#endif
 #ifdef Q_OS_MACOS
   closeButton->setText("×");
   closeButton->setObjectName("closeButton");
@@ -136,7 +217,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   closeButton->setIconSize(QSize(18, 18));
   closeButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
   closeButton->setObjectName("closeButton");
-  closeButton->setFixedSize(56, 52);
+#ifndef Q_OS_WIN
+  closeButton->setFixedSize(46, 32);
+#endif
 #endif
   closeButton->setFocusPolicy(Qt::NoFocus);
   closeButton->setAccessibleName("关闭");
@@ -176,6 +259,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   titleLayout->addWidget(minimizeButton);
   titleLayout->addWidget(maximizeButton);
   titleLayout->addWidget(closeButton);
+  titleLayout->setAlignment(minimizeButton, Qt::AlignTop);
+  titleLayout->setAlignment(maximizeButton, Qt::AlignTop);
+  titleLayout->setAlignment(closeButton, Qt::AlignTop);
 #endif
   centralLayout->addWidget(titleBar_);
 
@@ -355,8 +441,12 @@ void MainWindow::changeEvent(QEvent* event) {
     }
 #ifndef Q_OS_MACOS
     if (auto* button = findChild<QToolButton*>("maximizeButton")) {
+#ifdef Q_OS_WIN
+      static_cast<NativeCaptionButton*>(button)->setRestored(isMaximized());
+#else
       button->setIcon(style()->standardIcon(isMaximized()
           ? QStyle::SP_TitleBarNormalButton : QStyle::SP_TitleBarMaxButton));
+#endif
       button->setAccessibleName(isMaximized() ? "还原" : "最大化");
     }
 #endif
