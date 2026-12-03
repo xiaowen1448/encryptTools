@@ -272,8 +272,10 @@ QString outputPath(const QString& source, bool encrypt, bool inPlace, const QStr
   if (encrypt) {
     QString name = randomName ? QUuid::createUuid().toString(QUuid::WithoutBraces)
                               : info.fileName();
-    if (!randomName && !suffix.isEmpty()) {
-      while (name.endsWith(suffix, Qt::CaseInsensitive)) name.chop(suffix.size());
+    if (!suffix.isEmpty()) {
+      if (!randomName) {
+        while (name.endsWith(suffix, Qt::CaseInsensitive)) name.chop(suffix.size());
+      }
       if (name.isEmpty()) name = info.fileName();
       name.append(suffix);
       if (name == info.fileName())
