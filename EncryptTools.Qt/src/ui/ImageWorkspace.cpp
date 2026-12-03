@@ -17,6 +17,7 @@
 #include <QLineEdit>
 #include <QListView>
 #include <QModelIndex>
+#include <QMouseEvent>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPushButton>
@@ -110,6 +111,25 @@ private:
   QPoint startPosition_;
 };
 
+class IconPreviewListView : public QListView {
+public:
+  explicit IconPreviewListView(QWidget* parent) : QListView(parent) {}
+
+protected:
+  void mouseReleaseEvent(QMouseEvent* event) override {
+    if (event->button() == Qt::LeftButton) {
+      const QModelIndex index = indexAt(event->position().toPoint());
+      if (index.isValid()) {
+        setCurrentIndex(index);
+        emit clicked(index);
+        event->accept();
+        return;
+      }
+    }
+    QListView::mouseReleaseEvent(event);
+  }
+};
+
 class IconPreviewComboBox : public QComboBox {
 public:
   using QComboBox::QComboBox;
@@ -135,13 +155,13 @@ protected:
     }
   }
 
-  void mousePressEvent(QMouseEvent* event) override {
+  void mouseReleaseEvent(QMouseEvent* event) override {
     if (event->button() == Qt::LeftButton) {
       showPopup();
       event->accept();
       return;
     }
-    QComboBox::mousePressEvent(event);
+    QComboBox::mouseReleaseEvent(event);
   }
 
   void showPopup() override {
@@ -278,7 +298,7 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   iconPreviewCombo_->setToolTip("图标预览");
   iconPreviewCombo_->setPlaceholderText("请选择");
   iconPreviewCombo_->setEnabled(false);
-  auto* iconView = new QListView(iconPreviewCombo_);
+  auto* iconView = new IconPreviewListView(iconPreviewCombo_);
   iconView->setViewMode(QListView::IconMode);
   iconView->setIconSize(QSize(36, 36));
   iconView->setGridSize(QSize(56, 56));
@@ -406,7 +426,11 @@ void ImageWorkspace::importIcons() {
   const QStringList selected = QFileDialog::getOpenFileNames(this, "导入图标", {}, "图片 (*.png *.jpg *.jpeg *.bmp *.ico)");
   iconPaths_.clear();
   const QDir iconDirectory(AppPaths::iconDirectory());
-  QDir().mkpath(iconDirectory.absolutePath());
+  if (!QDir().mkpath(iconDirectory.absolutePath())) {
+    QMessageBox::warning(this, "错误", "无法创建图标目录: " + iconDirectory.absolutePath());
+    return;
+  }
+  QStringList failures;
   for (const QString& source : selected) {
     const QFileInfo info(source);
     QString destination = iconDirectory.filePath(info.fileName());
@@ -424,8 +448,12 @@ void ImageWorkspace::importIcons() {
         destination = iconDirectory.filePath(QString("%1_%2%3").arg(baseName).arg(index++).arg(suffix));
       } while (QFileInfo::exists(destination));
     }
-    if (!QFile::copy(source, destination)) {
-      QMessageBox::warning(this, "错误", "图标导入失败: " + source);
+    QFile sourceFile(source);
+    if (!sourceFile.copy(destination)) {
+      const QString message = QString("%1\n  目标: %2\n  原因: %3")
+                                  .arg(source, destination, sourceFile.errorString());
+      failures.append(message);
+      appendLog("图标导入失败: " + message);
       continue;
     }
     iconPaths_.append(destination);
@@ -435,6 +463,14 @@ void ImageWorkspace::importIcons() {
   if (importedCount > 0) {
     appendLog(QString("已导入 %1 个图标，可通过下拉框选择预览。").arg(importedCount));
   }
+  if (!failures.isEmpty()) {
+    QMessageBox warning(QMessageBox::Warning, "图标导入未完成",
+        QString("成功导入 %1 个图标，%2 个失败。").arg(importedCount).arg(failures.size()),
+        QMessageBox::Ok, this);
+    warning.setDetailedText(failures.join("\n\n"));
+    warning.setStyleSheet("QTextEdit { min-width: 480px; }");
+    warning.exec();
+  }
 }
 
 void ImageWorkspace::refreshIcons() {
@@ -442,7 +478,7 @@ void ImageWorkspace::refreshIcons() {
   iconPreviewCombo_->clear();
   QDir().mkpath(AppPaths::iconDirectory());
   const QStringList filters{"*.png", "*.jpg", "*.jpeg", "*.bmp", "*.gif", "*.ico"};
-  QDirIterator it(AppPaths::programDirectory(), filters, QDir::Files, QDirIterator::Subdirectories);
+  QDirIterator it(AppPaths::iconDirectory(), filters, QDir::Files);
   while (it.hasNext()) {
     const QFileInfo info(it.next());
     const QString path = info.absoluteFilePath();

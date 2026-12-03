@@ -24,10 +24,10 @@ QString dataDirectory() {
   return QDir::cleanPath(base + "/encryptTools");
 }
 
-QString passwordDirectory() { return QDir(programDirectory()).filePath("pwd"); }
-QString iconDirectory() { return QDir(programDirectory()).filePath("ico"); }
-QString logDirectory() { return programDirectory() + "/log"; }
-QString taskProgressPath() { return QDir(programDirectory()).filePath("task-progress.json"); }
+QString passwordDirectory() { return QDir(dataDirectory()).filePath("pwd"); }
+QString iconDirectory() { return QDir(dataDirectory()).filePath("ico"); }
+QString logDirectory() { return QDir(dataDirectory()).filePath("log"); }
+QString taskProgressPath() { return QDir(dataDirectory()).filePath("task-progress.json"); }
 
 void ensureDirectories() {
   QDir().mkpath(dataDirectory());
