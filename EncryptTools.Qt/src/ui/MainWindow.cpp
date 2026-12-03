@@ -45,10 +45,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   if (screen) {
     const QRect available = screen->availableGeometry();
     setMinimumSize(qMin(720, available.width()), qMin(520, available.height()));
-    resize(qMin(1080, available.width()), qMin(700, available.height()));
+    resize(qMin(720, available.width()), qMin(700, available.height()));
     move(available.center() - rect().center());
   } else {
-    resize(1080, 700);
+    resize(720, 700);
     setMinimumSize(720, 520);
   }
   setStyleSheet(

@@ -50,8 +50,8 @@ constexpr int IconThumbnailRole = Qt::UserRole + 1;
 
 class PopupResizeFilter : public QObject {
 public:
-  PopupResizeFilter(QWidget* popup, QAbstractItemView* view, QWidget* mainWindow, QObject* parent)
-    : QObject(parent), popup_(popup), view_(view), mainWindow_(mainWindow) {}
+  PopupResizeFilter(QWidget* popup, QWidget* mainWindow, QObject* parent)
+    : QObject(parent), popup_(popup), mainWindow_(mainWindow) {}
 
 protected:
   bool eventFilter(QObject* watched, QEvent* event) override {
@@ -66,8 +66,6 @@ protected:
               mainWindow_->frameGeometry().bottom() - popup_->y()));
           const int height = qBound(80, startHeight_ + delta, maxHeight);
           popup_->resize(popup_->width(), height);
-          view_->setMinimumHeight(qMax(40, height - 4));
-          view_->setMaximumHeight(qMax(40, height - 4));
           return true;
         }
         const QPoint position = widget->mapTo(popup_, mouse->position().toPoint());
@@ -105,7 +103,6 @@ protected:
 
 private:
   QWidget* popup_ = nullptr;
-  QAbstractItemView* view_ = nullptr;
   QWidget* mainWindow_ = nullptr;
   bool resizing_ = false;
   int startHeight_ = 0;
@@ -133,7 +130,11 @@ protected:
 
 class IconPreviewComboBox : public QComboBox {
 public:
-  using QComboBox::QComboBox;
+  explicit IconPreviewComboBox(QWidget* parent = nullptr) : QComboBox(parent) {}
+
+  void hidePopup() override {
+    if (popup_) popup_->hide();
+  }
 
 protected:
   void paintEvent(QPaintEvent*) override {
@@ -166,31 +167,44 @@ protected:
   }
 
   void showPopup() override {
-    const int availableHeight = window()->frameGeometry().bottom() - mapToGlobal(QPoint(0, height())).y();
-    const int columns = qMax(1, (view()->minimumWidth() - 12) / 56);
-    const int rows = qCeil(static_cast<double>(count()) / columns);
-    const int contentHeight = qMin(rows, 2) * 56 + 12;
-    const int popupHeight = qBound(48, qMin(contentHeight, availableHeight - 8), 240);
-    view()->setMinimumHeight(popupHeight);
-    view()->setMaximumHeight(popupHeight);
-    QComboBox::showPopup();
+    if (popup_ && popup_->isVisible()) {
+      hidePopup();
+      return;
+    }
+    if (!popup_) {
+      popup_ = new QWidget(this, Qt::Popup);
+      popup_->setObjectName("iconPreviewPopup");
+      popup_->setStyleSheet(
+          "QWidget#iconPreviewPopup { background: #ffffff; border: 1px solid #e2e8f0; "
+          "border-radius: 10px; }"
+          "QListView { background: #ffffff; border: none; outline: 0; }");
+      auto* popupLayout = new QVBoxLayout(popup_);
+      popupLayout->setContentsMargins(6, 6, 6, 10);
+      popupLayout->setSpacing(0);
+      view()->setParent(popup_);
+      popupLayout->addWidget(view());
+      popupResizeFilter_ = new PopupResizeFilter(popup_, window(), this);
+      qApp->installEventFilter(popupResizeFilter_);
+    }
 
-    QWidget* popup = view()->window();
     const QRect bounds = window()->frameGeometry();
-    const int width = qMin(qMax(view()->minimumWidth(), this->width()), bounds.width() - 4);
-    const int height = popupHeight + 4;
-    const QPoint below = mapToGlobal(QPoint(0, this->height()));
-    int x = qBound(bounds.left() + 2, below.x(), qMax(bounds.left() + 2, bounds.right() - width - 2));
+    const int width = qBound(280, bounds.width() / 2, 480);
+    const int defaultHeight = qMax(160, bounds.height() / 2);
+    const QPoint below = mapToGlobal(QPoint(0, height()));
+    const QPoint above = mapToGlobal(QPoint(0, 0));
+    int x = qBound(bounds.left() + 4, below.x(),
+        qMax(bounds.left() + 4, bounds.right() - width - 4));
     int y = below.y();
-    if (y + height > bounds.bottom()) y = mapToGlobal(QPoint(0, 0)).y() - height;
-    y = qBound(bounds.top() + 2, y, qMax(bounds.top() + 2, bounds.bottom() - height - 2));
-    popup->setGeometry(QRect(QPoint(x, y), QSize(width, height)));
-    delete popupResizeFilter_;
-    popupResizeFilter_ = new PopupResizeFilter(popup, view(), window(), this);
-    qApp->installEventFilter(popupResizeFilter_);
+    if (y + defaultHeight > bounds.bottom()) y = above.y() - defaultHeight;
+    y = qBound(bounds.top() + 4, y,
+        qMax(bounds.top() + 4, bounds.bottom() - defaultHeight - 4));
+    popup_->setGeometry(QRect(QPoint(x, y), QSize(width, defaultHeight)));
+    popup_->show();
+    view()->setFocus();
   }
 
 private:
+  QWidget* popup_ = nullptr;
   PopupResizeFilter* popupResizeFilter_ = nullptr;
 };
 
@@ -318,8 +332,8 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   iconView->setUniformItemSizes(true);
   iconView->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
   iconView->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  iconView->setMinimumWidth(336);
-  iconView->setMinimumHeight(240);
+  iconView->setMinimumWidth(0);
+  iconView->setMinimumHeight(0);
   iconView->setStyleSheet(
     "QListView { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px; outline: 0; }"
     "QListView::item { border-radius: 6px; }"
@@ -329,7 +343,10 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   connect(iconPreviewCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
           this, [this](int) { iconPreviewCombo_->update(); });
   connect(iconView, &QListView::clicked, this, [this](const QModelIndex& index) {
-    if (index.isValid()) iconPreviewCombo_->setCurrentIndex(index.row());
+    if (index.isValid()) {
+      iconPreviewCombo_->setCurrentIndex(index.row());
+      iconPreviewCombo_->hidePopup();
+    }
   });
   overlayRow->addWidget(iconPreviewCombo_, 1);
   auto* opacityLabel = new QLabel("透明度", options);
