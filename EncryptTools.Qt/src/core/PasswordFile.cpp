@@ -1,6 +1,7 @@
 #include "PasswordFile.h"
 #include "CryptoUtils.h"
 
+#include <QDateTime>
 #include <QFile>
 #include <QSaveFile>
 #include <openssl/crypto.h>
@@ -11,6 +12,7 @@ namespace PasswordFile {
 namespace {
 constexpr QByteArrayView MagicV4{"WXPWD004", 8};
 constexpr QByteArrayView MagicV3{"WXPWD003", 8};
+constexpr QByteArrayView MagicV5{"WXPWD005", 8};
 constexpr int SaltSize = 16;
 constexpr int NonceSize = 12;
 constexpr int TagSize = 16;
@@ -41,6 +43,37 @@ quint32 readBe32(const QByteArray& data, int offset) {
          (static_cast<quint32>(static_cast<unsigned char>(data[offset + 1]))) << 16 |
          (static_cast<quint32>(static_cast<unsigned char>(data[offset + 2]))) << 8 |
          static_cast<quint32>(static_cast<unsigned char>(data[offset + 3]));
+}
+
+quint64 readBe64(const QByteArray& data, int offset) {
+  if (offset < 0 || offset + 8 > data.size()) fail("密码文件格式不正确。");
+  quint64 value = 0;
+  for (int index = 0; index < 8; ++index)
+    value = (value << 8) | static_cast<unsigned char>(data[offset + index]);
+  return value;
+}
+
+void appendBe64(QByteArray& data, quint64 value) {
+  for (int shift = 56; shift >= 0; shift -= 8)
+    data.append(static_cast<char>((value >> shift) & 0xFF));
+}
+
+QString loadV5(const QByteArray& data) {
+  const int headerSize = MagicV5.size() + 8 + 8 + KeySize + NonceSize;
+  const int minimum = headerSize + TagSize;
+  if (data.size() <= minimum) fail("密码文件格式不正确。");
+  const quint64 plaintextLength = readBe64(data, MagicV5.size() + 8);
+  if (plaintextLength > 1024 * 1024) fail("密码文件长度无效。");
+  const QByteArray key = data.mid(MagicV5.size() + 16, KeySize);
+  const QByteArray nonce = data.mid(MagicV5.size() + 16 + KeySize, NonceSize);
+  const QByteArray tag = data.mid(headerSize, TagSize);
+  const QByteArray ciphertext = data.mid(minimum);
+  QByteArray plaintext;
+  if (!CryptoUtils::gcmDecrypt(key, nonce, ciphertext, tag, data.left(headerSize), plaintext))
+    fail("密码文件完整性校验失败。");
+  if (plaintext.size() != static_cast<qsizetype>(plaintextLength))
+    fail("密码文件长度校验失败。");
+  return QString::fromUtf8(plaintext);
 }
 
 QString loadV4(const QByteArray& data) {
@@ -106,14 +139,18 @@ void save(const QString& password, const QString& filePath) {
   const QByteArray key = CryptoUtils::randomBytes(KeySize);
   const QByteArray nonce = CryptoUtils::randomBytes(NonceSize);
   const QByteArray passwordBytes = password.toUtf8();
+  QByteArray authenticatedHeader;
+  authenticatedHeader.append(MagicV5.constData(), MagicV5.size());
+  appendBe64(authenticatedHeader, static_cast<quint64>(QDateTime::currentMSecsSinceEpoch()));
+  appendBe64(authenticatedHeader, static_cast<quint64>(passwordBytes.size()));
+  authenticatedHeader.append(key);
+  authenticatedHeader.append(nonce);
   QByteArray ciphertext;
   QByteArray tag;
-  if (!CryptoUtils::gcmEncrypt(key, nonce, passwordBytes, MagicV4, ciphertext, tag))
+  if (!CryptoUtils::gcmEncrypt(key, nonce, passwordBytes, authenticatedHeader, ciphertext, tag))
     fail("密码文件加密失败。");
   QByteArray data;
-  data.append(MagicV4.constData(), MagicV4.size());
-  data.append(key);
-  data.append(nonce);
+  data = authenticatedHeader;
   data.append(tag);
   data.append(ciphertext);
   writeAll(filePath, data);
@@ -126,6 +163,7 @@ QString load(const QString& filePath, const QString& masterPassword) {
 }
 
 QString loadFromData(const QByteArray& data, const QString& masterPassword) {
+  if (startsWith(data, MagicV5)) return loadV5(data);
   if (startsWith(data, MagicV4)) return loadV4(data);
   if (startsWith(data, MagicV3)) return loadV3(data, masterPassword);
   return loadLegacy(data);

@@ -17,6 +17,7 @@
 #include <QLineEdit>
 #include <QListView>
 #include <QModelIndex>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QMessageBox>
 #include <QPainter>
@@ -247,18 +248,26 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   fileRow->setSpacing(10);
   auto* selectButton = new QPushButton("选择图片", options);
   auto* importIconsButton = new QPushButton("导入图标", options);
+  importIconsButton->setToolTip("支持选择图标文件或递归读取图标目录（含 ICO）");
   fileRow->addWidget(selectButton);
   auto* passwordLabel = new QLabel("密码文件", options);
   passwordLabel->setMinimumWidth(48);
   fileRow->addWidget(passwordLabel);
   passwordCombo_ = new QComboBox(options);
-  passwordCombo_->setMinimumWidth(160);
-  passwordCombo_->setMaximumWidth(240);
+  passwordCombo_->setFixedWidth(160);
   fileRow->addWidget(passwordCombo_, 1);
   fileRow->addStretch();
   optionsLayout->addLayout(fileRow);
   connect(selectButton, &QPushButton::clicked, this, &ImageWorkspace::selectImages);
-  connect(importIconsButton, &QPushButton::clicked, this, &ImageWorkspace::importIcons);
+  connect(importIconsButton, &QPushButton::clicked, this, [this, importIconsButton] {
+    QMenu menu(this);
+    QAction* filesAction = menu.addAction("选择图标文件…");
+    QAction* directoryAction = menu.addAction("选择图标目录…");
+    QAction* chosen = menu.exec(importIconsButton->mapToGlobal(
+        QPoint(0, importIconsButton->height() + 2)));
+    if (chosen == filesAction) importIcons(false);
+    else if (chosen == directoryAction) importIcons(true);
+  });
 
   auto* effectRow = new QHBoxLayout;
   effectRow->setSpacing(10);
@@ -268,8 +277,7 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   modeLabel->setMinimumWidth(30);
   effectRow->addWidget(modeLabel);
   modeCombo_ = new QComboBox(options);
-  modeCombo_->setMinimumWidth(160);
-  modeCombo_->setMaximumWidth(220);
+  modeCombo_->setFixedWidth(160);
   modeCombo_->addItems({"不可逆马赛克", "密钥置乱", "像素 XOR", "分块置乱", "Arnold 猫变换"});
   modeCombo_->setCurrentIndex(1);
   effectRow->addWidget(modeCombo_);
@@ -277,7 +285,7 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   blockLabel->setMinimumWidth(42);
   effectRow->addWidget(blockLabel);
   blockCombo_ = new QComboBox(options);
-  blockCombo_->setMaximumWidth(80);
+  blockCombo_->setFixedWidth(160);
   for (int size : {4, 8, 16, 24, 32, 48, 64}) blockCombo_->addItem(QString("%1×%1").arg(size));
   blockCombo_->setCurrentText("16×16");
   effectRow->addWidget(blockCombo_);
@@ -334,7 +342,7 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   iconBlockLabel->setMinimumWidth(42);
   overlayRow->addWidget(iconBlockLabel);
   iconBlockCombo_ = new QComboBox(options);
-  iconBlockCombo_->setMaximumWidth(90);
+  iconBlockCombo_->setFixedWidth(160);
   for (int size : {8, 16, 24, 32, 48, 64, 96, 128}) iconBlockCombo_->addItem(QString("%1×%1").arg(size));
   iconBlockCombo_->setCurrentText("32×32");
   overlayRow->addWidget(iconBlockCombo_);
@@ -422,8 +430,29 @@ void ImageWorkspace::selectImages() {
   for (const QString& file : files) addImage(file);
 }
 
-void ImageWorkspace::importIcons() {
-  const QStringList selected = QFileDialog::getOpenFileNames(this, "导入图标", {}, "图片 (*.png *.jpg *.jpeg *.bmp *.ico)");
+void ImageWorkspace::importIcons(bool fromDirectory) {
+  QStringList selected;
+  if (fromDirectory) {
+    const QString directory = QFileDialog::getExistingDirectory(this, "选择图标目录");
+    if (directory.isEmpty()) return;
+    const QStringList filters{"*.png", "*.jpg", "*.jpeg", "*.bmp", "*.gif", "*.ico"};
+    QDirIterator it(directory, filters, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+      const QString path = it.next();
+      if (isImage(path)) selected.append(path);
+    }
+    selected.removeDuplicates();
+    selected.sort(Qt::CaseInsensitive);
+    if (selected.isEmpty()) {
+      QMessageBox::information(this, "提示", "目录中未找到支持的图标文件。");
+      return;
+    }
+    appendLog(QString("从目录扫描到 %1 个图标文件。").arg(selected.size()));
+  } else {
+    selected = QFileDialog::getOpenFileNames(
+        this, "导入图标", {}, "图片 (*.png *.jpg *.jpeg *.bmp *.gif *.ico)");
+  }
+  if (selected.isEmpty()) return;
   iconPaths_.clear();
   const QDir iconDirectory(AppPaths::iconDirectory());
   if (!QDir().mkpath(iconDirectory.absolutePath())) {

@@ -138,6 +138,11 @@ int main(int argc, char** argv) {
     require(!PasswordService::validate("not-a-password-file"),
             "invalid password file should fail import validation");
 
+    QByteArray tamperedPasswordFile = readFile(passwordFile);
+    tamperedPasswordFile[tamperedPasswordFile.size() - 1] ^= 0x01;
+    require(!PasswordService::validate(tamperedPasswordFile),
+            "tampered password file must fail authentication");
+
     std::cout << "Crypto auth tests passed\n";
     return 0;
   } catch (const std::exception& error) {

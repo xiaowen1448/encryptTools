@@ -32,7 +32,7 @@ protected:
 
 private slots:
   void selectImages();
-  void importIcons();
+  void importIcons(bool fromDirectory);
   void encryptImages();
   void decryptImages();
   void saveOutputs();

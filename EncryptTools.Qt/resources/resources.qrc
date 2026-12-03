@@ -7,5 +7,6 @@
     <file>icons/key.svg</file>
     <file>icons/help-circle.svg</file>
     <file>icons/info-circle.svg</file>
+    <file>icons/chevron-down.svg</file>
   </qresource>
 </RCC>

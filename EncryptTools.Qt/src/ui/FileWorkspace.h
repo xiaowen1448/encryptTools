@@ -30,6 +30,7 @@ signals:
   void fileProgressChanged(int index, int value);
   void fileStatusChanged(int index, const QString& status);
   void filePathChanged(int index, const QString& sourcePath, const QString& outputPath);
+  void fileActiveOutputChanged(int index, const QString& outputPath);
   void overallProgressChanged(int completed, int total, qint64 completedBytes,
                               qint64 totalBytes, qint64 elapsedMilliseconds,
                               qint64 remainingMilliseconds);
@@ -59,11 +60,14 @@ private slots:
   void clearList();
   void refreshWorkspace();
   void startEncrypt();
+  void startSmartEncrypt();
   void startDecrypt();
+  void updateHeaderInfos();
   void cancel();
   void updateFileProgress(int index, int value);
   void updateFileStatus(int index, const QString& status);
   void updateFilePath(int index, const QString& sourcePath, const QString& outputPath);
+  void updateFileActiveOutput(int index, const QString& outputPath);
   void updateOverallProgress(int completed, int total, qint64 completedBytes,
                              qint64 totalBytes, qint64 elapsedMilliseconds,
                              qint64 remainingMilliseconds);
@@ -74,7 +78,7 @@ private slots:
   void changePageSize(int index);
 
 private:
-  void runTask(bool encrypt, bool resume = false);
+  void runTask(bool encrypt, bool resume = false, bool smartEncrypt = false);
   QString selectedPasswords(QList<QByteArray>& fingerprints, QStringList& names) const;
   void rebuildTable();
   void appendLog(const QString& message);
@@ -102,7 +106,9 @@ private:
   QCheckBox* recursiveCheck_;
   QCheckBox* randomNameCheck_;
   QPushButton* encryptButton_;
+  QPushButton* smartEncryptButton_;
   QPushButton* decryptButton_;
+  QPushButton* updateHeaderButton_;
   QPushButton* cancelButton_;
   QPointer<QDialog> passwordDetailsPopup_;
   QLabel* completionLabel_ = nullptr;
@@ -128,6 +134,7 @@ private:
   QSet<QString> decryptedFiles_;
   QHash<int, QString> fileValidation_;
   QHash<int, QPair<int, QString>> fileStates_;
+  QHash<int, QString> fileActiveOutputs_;
   int currentPage_ = 0;
   int pageSize_ = 100;
   bool scanning_ = false;
@@ -138,7 +145,10 @@ private:
   bool busy_ = false;
   bool lastEncrypt_ = true;
   bool lastAllowEncrypted_ = false;
+  bool lastSmartEncrypt_ = false;
   bool resumeAvailable_ = false;
+  enum class TaskKind { FileCrypto, HeaderUpdate };
+  TaskKind taskKind_ = TaskKind::FileCrypto;
   std::atomic_bool cancelRequested_{false};
   std::atomic_bool scanCanceled_{false};
 };

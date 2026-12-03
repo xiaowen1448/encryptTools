@@ -44,20 +44,28 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   if (!screen) screen = QApplication::primaryScreen();
   if (screen) {
     const QRect available = screen->availableGeometry();
-    setMinimumSize(qMin(820, available.width()), qMin(600, available.height()));
-    resize(qMin(1220, available.width()), qMin(800, available.height()));
+    setMinimumSize(qMin(720, available.width()), qMin(520, available.height()));
+    resize(qMin(1080, available.width()), qMin(700, available.height()));
     move(available.center() - rect().center());
   } else {
-    resize(1220, 800);
-    setMinimumSize(820, 600);
+    resize(1080, 700);
+    setMinimumSize(720, 520);
   }
   setStyleSheet(
     "QWidget { color: #1e293b; }"
     "QPushButton { padding: 6px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; }"
     "QPushButton:hover { background: #f1f5f9; border-color: #94a3b8; }"
     "QPushButton:pressed { background: #e2e8f0; }"
-    "QComboBox { padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; }"
+    "QComboBox { padding: 7px 10px; border: 1px solid #e2e8f0; border-radius: 10px; background: #ffffff; color: #1e293b; }"
+    "QComboBox:hover { border-color: #cbd5e1; background: #f8fafc; }"
     "QComboBox:focus { border-color: #2563eb; }"
+    "QComboBox:disabled { color: #94a3b8; background: #f8fafc; border-color: #e2e8f0; }"
+    "QComboBox::drop-down { border: none; width: 26px; }"
+    "QComboBox::down-arrow { image: url(:/icons/chevron-down.svg); width: 16px; height: 16px; margin-right: 6px; }"
+    "QComboBox QAbstractItemView { background: #ffffff; color: #1e293b; border: 1px solid #e2e8f0; border-radius: 10px; padding: 6px; outline: 0; selection-background-color: #eaf2ff; selection-color: #1e293b; }"
+    "QComboBox QAbstractItemView::item { border-radius: 7px; padding: 7px 9px; min-height: 18px; }"
+    "QComboBox QAbstractItemView::item:hover { background: #f1f5f9; }"
+    "QComboBox QAbstractItemView::item:selected { background: #eaf2ff; color: #1d4ed8; }"
     "QGroupBox { margin-top: 10px; padding: 10px; border: 1px solid #e2e8f0; border-radius: 8px; font-weight: 600; }"
     "QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 10px; padding: 0 4px; color: #334155; }"
     "QCheckBox { spacing: 6px; }"
@@ -184,7 +192,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   centralLayout->addWidget(content, 1);
 
   auto* sidebar = new QWidget(content);
-  sidebar->setFixedWidth(210);
+  sidebar->setFixedWidth(180);
   auto* sidebarLayout = new QVBoxLayout(sidebar);
   sidebarLayout->setContentsMargins(10, 10, 10, 10);
   sidebarLayout->setSpacing(0);
@@ -197,13 +205,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   navigation_->viewport()->setCursor(Qt::PointingHandCursor);
   navigation_->setStyleSheet(
     "QListWidget { background: #ffffff; border-right: 1px solid #e2e8f0; padding: 6px; outline: 0; }"
-    "QListWidget::item { min-height: 40px; padding: 10px 12px; border-radius: 8px; color: #374151; }"
+    "QListWidget::item { min-height: 34px; padding: 8px 10px; border-radius: 8px; color: #374151; }"
     "QListWidget::item:hover { background: #f1f1f1; color: #111827; }"
     "QListWidget::item:selected { background: #e5e5e5; color: #111827; font-weight: 600; }");
   sidebarLayout->addWidget(navigation_, 1);
   auto addNavigationItem = [this](const QString& text, const QString& iconPath) {
     auto* item = new QListWidgetItem(QIcon(iconPath), text, navigation_);
-    item->setSizeHint(QSize(0, 42));
+    item->setSizeHint(QSize(0, 38));
     navigation_->addItem(item);
   };
   addNavigationItem("文件加密", ":/icons/file-lock.svg");
