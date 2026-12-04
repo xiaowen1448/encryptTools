@@ -214,6 +214,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
   mainSplitter_ = new QSplitter(Qt::Horizontal, this);
   mainSplitter_->setObjectName("mainSplitter");
+  mainSplitter_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   mainSplitter_->setChildrenCollapsible(false);
   mainSplitter_->setHandleWidth(0);
   centralLayout->addWidget(mainSplitter_, 1);
@@ -283,6 +284,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(aboutButton, &QToolButton::clicked, this, &MainWindow::showAbout);
 
   pages_ = new QStackedWidget(mainSplitter_);
+  pages_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   fileWorkspace_ = new FileWorkspace(pages_);
   imageWorkspace_ = new ImageWorkspace(pages_);
   logWorkspace_ = new LogWorkspace(pages_);

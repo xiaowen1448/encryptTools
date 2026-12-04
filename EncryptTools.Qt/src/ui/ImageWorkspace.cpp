@@ -24,6 +24,7 @@
 #include <QPushButton>
 #include <QPaintEvent>
 #include <QScrollArea>
+#include <QShortcut>
 #include <QSplitter>
 #include <QStyleOptionComboBox>
 #include <QStylePainter>
@@ -31,19 +32,109 @@
 #include <QStyledItemDelegate>
 #include <QTabWidget>
 #include <QTextEdit>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QMimeData>
 #include <QUrl>
 #include <QThreadPool>
+#include <QToolButton>
+#include <QWheelEvent>
 
+#include <functional>
 #include <stdexcept>
 
 #include "core/AppPaths.h"
 #include "core/CryptoUtils.h"
 #include "core/Logger.h"
 #include "core/PasswordService.h"
+
+class ZoomableImageView : public QLabel {
+public:
+  explicit ZoomableImageView(QWidget* parent = nullptr) : QLabel(parent) {
+    setMinimumSize(160, 120);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    setAlignment(Qt::AlignCenter);
+    setStyleSheet("background:#f8fafc;");
+    setFocusPolicy(Qt::StrongFocus);
+  }
+
+  void setImage(const QImage& image) {
+    image_ = image;
+    fitToView_ = true;
+    scale_ = 1.0;
+    update();
+  }
+
+  void zoomBy(qreal factor) {
+    if (image_.isNull()) return;
+    if (fitToView_) {
+      const QSize viewportSize = size();
+      const qreal fitScale = viewportSize.isValid() && !viewportSize.isEmpty()
+          ? qMin(static_cast<qreal>(viewportSize.width()) / image_.width(),
+                 static_cast<qreal>(viewportSize.height()) / image_.height())
+          : 1.0;
+      scale_ = fitScale > 0.0 ? fitScale : 1.0;
+      fitToView_ = false;
+    }
+    scale_ = qBound(0.05, scale_ * factor, 8.0);
+    update();
+  }
+
+  void setDefaultFileName(const QString& fileName) { defaultFileName_ = fileName; }
+  void setSaveAsHandler(std::function<void(const QImage&, const QString&)> handler) {
+    saveAsHandler_ = std::move(handler);
+  }
+
+protected:
+  void paintEvent(QPaintEvent*) override {
+    QPainter painter(this);
+    painter.fillRect(rect(), QColor("#f8fafc"));
+    if (image_.isNull()) return;
+    qreal scale = scale_;
+    if (fitToView_) {
+      scale = qMin(static_cast<qreal>(width()) / image_.width(),
+                   static_cast<qreal>(height()) / image_.height());
+      scale = qMax(0.01, scale);
+    }
+    const QSize scaledSize = image_.scaled(
+        qMax(1, qRound(image_.width() * scale)),
+        qMax(1, qRound(image_.height() * scale)),
+        Qt::KeepAspectRatio, Qt::SmoothTransformation).size();
+    const QPoint topLeft((width() - scaledSize.width()) / 2,
+                         (height() - scaledSize.height()) / 2);
+    painter.drawPixmap(topLeft, QPixmap::fromImage(image_).scaled(
+        scaledSize, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+  }
+
+  void wheelEvent(QWheelEvent* event) override {
+    if (event->modifiers() & Qt::ControlModifier) {
+      zoomBy(event->angleDelta().y() > 0 ? 1.12 : 1.0 / 1.12);
+      event->accept();
+      return;
+    }
+    QLabel::wheelEvent(event);
+  }
+
+  void contextMenuEvent(QContextMenuEvent* event) override {
+    if (image_.isNull()) return;
+    QMenu menu(this);
+    QAction* saveAs = menu.addAction("另存为");
+    connect(saveAs, &QAction::triggered, this, [this, event] {
+      if (saveAsHandler_)
+        saveAsHandler_(image_, QFileInfo(defaultFileName_).completeBaseName() + ".png");
+    });
+    menu.exec(event->globalPos());
+  }
+
+private:
+  QImage image_;
+  QString defaultFileName_;
+  std::function<void(const QImage&, const QString&)> saveAsHandler_;
+  qreal scale_ = 1.0;
+  bool fitToView_ = true;
+};
 
 namespace {
 constexpr int IconThumbnailRole = Qt::UserRole + 1;
@@ -253,6 +344,7 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   layout->setContentsMargins(0, 8, 10, 8);
   layout->setSpacing(10);
   auto* controlsPanel = new QFrame(this);
+  controlsPanel_ = controlsPanel;
   controlsPanel->setObjectName("controlPanel");
   controlsPanel->setStyleSheet(
       "QFrame#controlPanel { background: #f8fafc; border: 1px solid #e2e8f0; "
@@ -273,10 +365,8 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
 
   auto* fileRow = new QHBoxLayout;
   fileRow->setSpacing(6);
-  auto* selectButton = new QPushButton("选择图片", options);
   auto* importIconsButton = new QPushButton("导入图标", options);
   importIconsButton->setToolTip("支持选择图标文件或递归读取图标目录（含 ICO）");
-  fileRow->addWidget(selectButton);
   auto* passwordLabel = new QLabel("密码文件", options);
   passwordLabel->setMinimumWidth(48);
   passwordLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -284,9 +374,10 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   passwordCombo_ = new QComboBox(options);
   passwordCombo_->setFixedWidth(150);
   fileRow->addWidget(passwordCombo_, 1);
+  pixelationCheck_ = new QCheckBox("像素化", options);
+  fileRow->addWidget(pixelationCheck_);
   fileRow->addStretch();
   optionsLayout->addLayout(fileRow);
-  connect(selectButton, &QPushButton::clicked, this, &ImageWorkspace::selectImages);
   connect(importIconsButton, &QPushButton::clicked, this, [this, importIconsButton] {
     QMenu menu(this);
     QAction* filesAction = menu.addAction("选择图标文件…");
@@ -299,8 +390,6 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
 
   auto* effectRow = new QHBoxLayout;
   effectRow->setSpacing(6);
-  pixelationCheck_ = new QCheckBox("像素化", options);
-  effectRow->addWidget(pixelationCheck_);
   auto* modeLabel = new QLabel("模式", options);
   modeLabel->setMinimumWidth(30);
   modeLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -327,9 +416,12 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   overlayCheck_ = new QCheckBox("图标覆盖", options);
   overlayCheck_->setChecked(true);
   randomizeCheck_ = new QCheckBox("图标乱序化", options);
+  useAllIconsCheck_ = new QCheckBox("使用全部图标", options);
+  useAllIconsCheck_->setChecked(true);
   overlayRow->addWidget(overlayCheck_);
   overlayRow->addWidget(importIconsButton);
   overlayRow->addWidget(randomizeCheck_);
+  overlayRow->addWidget(useAllIconsCheck_);
   overlayRow->addSpacing(6);
   auto* opacityLabel = new QLabel("透明度", options);
   opacityLabel->setMinimumWidth(42);
@@ -352,6 +444,12 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   iconPreviewCombo_->setToolTip("图标预览");
   iconPreviewCombo_->setPlaceholderText("请选择");
   iconPreviewCombo_->setEnabled(false);
+  connect(useAllIconsCheck_, &QCheckBox::toggled, this, [this](bool) {
+    updateIconSelectionState();
+  });
+  connect(overlayCheck_, &QCheckBox::toggled, this, [this](bool) {
+    updateIconSelectionState();
+  });
   auto* iconView = new IconPreviewListView(iconPreviewCombo_);
   iconView->setViewMode(QListView::IconMode);
   iconView->setIconSize(QSize(36, 36));
@@ -436,13 +534,42 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   contentSplitter_->setSizes({420, 120});
   workspaceSplitter_ = new QSplitter(Qt::Vertical, this);
   workspaceSplitter_->setObjectName("imageWorkspaceSplitter");
+  workspaceSplitter_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   workspaceSplitter_->setChildrenCollapsible(false);
-  workspaceSplitter_->setHandleWidth(6);
+  workspaceSplitter_->setHandleWidth(1);
+  workspaceSplitter_->setCollapsible(0, true);
+  workspaceSplitter_->setCollapsible(1, false);
   workspaceSplitter_->setStyleSheet(
-      "QSplitter::handle { background: #e2e8f0; }"
+      "QSplitter::handle { background: #e2e8f0; width: 1px; height: 1px; }"
       "QSplitter::handle:hover { background: #cbd5e1; }");
   workspaceSplitter_->addWidget(controlsPanel);
   workspaceSplitter_->addWidget(contentSplitter_);
+  collapseButton_ = new QToolButton(this);
+  collapseButton_->setObjectName("collapseControlsButton");
+  collapseButton_->setFixedSize(22, 18);
+  collapseButton_->setCursor(Qt::PointingHandCursor);
+  collapseButton_->setArrowType(Qt::UpArrow);
+  collapseButton_->setToolTip("折叠或展开按钮区域");
+  collapseButton_->setStyleSheet(
+      "QToolButton { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; }"
+      "QToolButton:hover { background: #cbd5e1; }");
+  auto updateCollapseButtonPosition = [this] {
+    const QPoint contentPosition = contentSplitter_->mapTo(this, QPoint(0, 0));
+    const int buttonY = controlsCollapsed_ ? contentPosition.y() + 2
+                                           : contentPosition.y() - collapseButton_->height();
+    collapseButton_->move(contentPosition.x() +
+                          (contentSplitter_->width() - collapseButton_->width()) / 2,
+                          buttonY);
+    collapseButton_->raise();
+  };
+  workspaceSplitter_->installEventFilter(this);
+  contentSplitter_->installEventFilter(this);
+  connect(workspaceSplitter_, &QSplitter::splitterMoved, this,
+          [updateCollapseButtonPosition] { updateCollapseButtonPosition(); });
+  QTimer::singleShot(0, this, updateCollapseButtonPosition);
+  connect(collapseButton_, &QToolButton::clicked, this, [this] {
+    setControlsCollapsed(!controlsCollapsed_);
+  });
   workspaceSplitter_->setStretchFactor(0, 0);
   workspaceSplitter_->setStretchFactor(1, 1);
   workspaceSplitter_->setSizes({qMax(160, controlsPanel->sizeHint().height()), 400});
@@ -450,6 +577,7 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   QSettings settings;
   workspaceSplitter_->restoreState(settings.value("ImageWorkspace/WorkspaceSplitterV3").toByteArray());
   contentSplitter_->restoreState(settings.value("ImageWorkspace/ContentSplitterV2").toByteArray());
+  setControlsCollapsed(settings.value("ImageWorkspace/ControlsCollapsed", false).toBool());
   connect(this, &ImageWorkspace::logMessage, this, &ImageWorkspace::appendLog);
   connect(this, &ImageWorkspace::taskPositionChanged, this, [this](int nextIndex) {
     nextImageIndex_ = nextIndex;
@@ -469,7 +597,22 @@ ImageWorkspace::~ImageWorkspace() {
   QSettings settings;
   settings.setValue("ImageWorkspace/WorkspaceSplitterV3", workspaceSplitter_->saveState());
   settings.setValue("ImageWorkspace/ContentSplitterV2", contentSplitter_->saveState());
+  settings.setValue("ImageWorkspace/ControlsCollapsed", controlsCollapsed_);
   settings.sync();
+}
+
+bool ImageWorkspace::eventFilter(QObject* watched, QEvent* event) {
+  if ((watched == workspaceSplitter_ || watched == contentSplitter_) &&
+      (event->type() == QEvent::Resize || event->type() == QEvent::Move)) {
+    const QPoint contentPosition = contentSplitter_->mapTo(this, QPoint(0, 0));
+    const int buttonY = controlsCollapsed_ ? contentPosition.y() + 2
+                                           : contentPosition.y() - collapseButton_->height();
+    collapseButton_->move(contentPosition.x() +
+                          (contentSplitter_->width() - collapseButton_->width()) / 2,
+                          buttonY);
+    collapseButton_->raise();
+  }
+  return QWidget::eventFilter(watched, event);
 }
 
 void ImageWorkspace::refreshPasswords() {
@@ -498,11 +641,6 @@ void ImageWorkspace::dropEvent(QDropEvent* event) {
       }
     }
   event->acceptProposedAction();
-}
-
-void ImageWorkspace::selectImages() {
-  QStringList files = QFileDialog::getOpenFileNames(this, "选择图片", {}, "图片 (*.png *.jpg *.jpeg *.bmp *.gif *.ico)");
-  for (const QString& file : files) addImage(file);
 }
 
 void ImageWorkspace::importIcons(bool fromDirectory) {
@@ -591,8 +729,13 @@ void ImageWorkspace::refreshIcons() {
         QPixmap::fromImage(image.scaled(48, 48, Qt::KeepAspectRatio, Qt::SmoothTransformation)),
         IconThumbnailRole);
   }
-  iconPreviewCombo_->setEnabled(!iconPaths_.isEmpty());
+  updateIconSelectionState();
   iconPreviewCombo_->setCurrentIndex(-1);
+}
+
+void ImageWorkspace::updateIconSelectionState() {
+  iconPreviewCombo_->setEnabled(!taskRunning_ && overlayCheck_->isChecked() &&
+      !useAllIconsCheck_->isChecked() && !iconPaths_.isEmpty());
 }
 
 void ImageWorkspace::addImage(const QString& path) {
@@ -609,23 +752,61 @@ void ImageWorkspace::addImage(const QString& path) {
   tab.source = source;
 
   auto* page = new QWidget;
-  auto* split = new QHBoxLayout(page);
-  split->setContentsMargins(6, 6, 6, 6);
+  auto* split = new QSplitter(Qt::Horizontal, page);
+  split->setObjectName("imagePreviewSplitter");
+  split->setChildrenCollapsible(false);
+  split->setHandleWidth(6);
+  split->setStyleSheet(
+      "QSplitter::handle { background: #e2e8f0; }"
+      "QSplitter::handle:hover { background: #cbd5e1; }");
   auto* leftScroll = new QScrollArea(page);
   auto* rightScroll = new QScrollArea(page);
   leftScroll->setWidgetResizable(true);
   rightScroll->setWidgetResizable(true);
-  tab.left = new QLabel(page);
-  tab.right = new QLabel(page);
+  tab.left = new ZoomableImageView(page);
+  tab.right = new ZoomableImageView(page);
   tab.left->setAlignment(Qt::AlignCenter);
   tab.right->setAlignment(Qt::AlignCenter);
-  tab.left->setPixmap(preview(source));
+  tab.left->setImage(source);
   leftScroll->setWidget(tab.left);
   rightScroll->setWidget(tab.right);
+  tab.left->setDefaultFileName(QFileInfo(path).completeBaseName() + "_source");
+  tab.right->setDefaultFileName(QFileInfo(path).completeBaseName() + "_output");
+  auto connectShortcuts = [tab, this](ZoomableImageView* view) {
+    for (const QKeySequence& sequence : {QKeySequence("Ctrl++"), QKeySequence("Ctrl+=")}) {
+      auto* shortcut = new QShortcut(sequence, view, nullptr, nullptr, Qt::WidgetWithChildrenShortcut);
+      connect(shortcut, &QShortcut::activated, this, [tab] {
+        tab.left->zoomBy(1.25);
+        tab.right->zoomBy(1.25);
+      });
+    }
+    auto* zoomOut = new QShortcut(QKeySequence("Ctrl+-"), view, nullptr, nullptr,
+                                  Qt::WidgetWithChildrenShortcut);
+    connect(zoomOut, &QShortcut::activated, this, [tab] {
+      tab.left->zoomBy(0.8);
+      tab.right->zoomBy(0.8);
+    });
+  };
+  connectShortcuts(tab.left);
+  connectShortcuts(tab.right);
   split->addWidget(leftScroll);
   split->addWidget(rightScroll);
+  split->setStretchFactor(0, 1);
+  split->setStretchFactor(1, 1);
+  split->setSizes({360, 360});
+  auto* pageLayout = new QVBoxLayout(page);
+  pageLayout->setContentsMargins(0, 0, 0, 0);
+  pageLayout->addWidget(split);
   const int index = tabs_->addTab(page, QFileInfo(path).fileName());
   images_.append(tab);
+  tab.left->setSaveAsHandler(
+          [this](const QImage& image, const QString& suggestedName) {
+    saveImageAs(image, suggestedName);
+  });
+  tab.right->setSaveAsHandler(
+          [this](const QImage& image, const QString& suggestedName) {
+    saveImageAs(image, suggestedName);
+  });
   tabs_->setCurrentIndex(index);
   appendLog("已加载: " + path);
 }
@@ -642,6 +823,28 @@ void ImageWorkspace::appendLog(const QString& message) {
   Logger::writeInternal("[UI] " + message);
 }
 
+void ImageWorkspace::setControlsCollapsed(bool collapsed) {
+  if (controlsCollapsed_ == collapsed) return;
+  if (collapsed) {
+    expandedSplitterSizes_ = workspaceSplitter_->sizes();
+  }
+  controlsCollapsed_ = collapsed;
+  controlsPanel_->setVisible(!collapsed);
+  collapseButton_->setArrowType(collapsed ? Qt::DownArrow : Qt::UpArrow);
+  if (!collapsed && !expandedSplitterSizes_.isEmpty()) {
+    workspaceSplitter_->setSizes(expandedSplitterSizes_);
+  }
+  QTimer::singleShot(0, this, [this] {
+    const QPoint contentPosition = contentSplitter_->mapTo(this, QPoint(0, 0));
+    const int buttonY = controlsCollapsed_ ? contentPosition.y() + 2
+                                           : contentPosition.y() - collapseButton_->height();
+    collapseButton_->move(contentPosition.x() +
+                          (contentSplitter_->width() - collapseButton_->width()) / 2,
+                          buttonY);
+    collapseButton_->raise();
+  });
+}
+
 void ImageWorkspace::setBusy(bool busy) {
   taskRunning_ = busy;
   encryptButton_->setEnabled(!busy);
@@ -654,6 +857,7 @@ void ImageWorkspace::setBusy(bool busy) {
   }
   passwordCombo_->setEnabled(!busy);
   modeCombo_->setEnabled(!busy);
+  updateIconSelectionState();
 }
 
 void ImageWorkspace::encryptImages() { runTask(true); }
@@ -678,7 +882,21 @@ void ImageWorkspace::runTask(bool encrypt, bool resume) {
   const int mode = modeCombo_->currentIndex();
   const int blockSize = blockCombo_->currentText().split(QChar(0x00D7)).first().toInt();
   const bool pixelation = pixelationCheck_->isChecked();
-  const QStringList icons = iconPaths_;
+  QStringList icons;
+  if (overlay) {
+    if (useAllIconsCheck_->isChecked()) {
+      icons = iconPaths_;
+    } else {
+      const QString selectedIcon = iconPreviewCombo_->currentData().toString();
+      if (!selectedIcon.isEmpty()) icons.append(selectedIcon);
+    }
+    if (icons.isEmpty()) {
+      appendLog(useAllIconsCheck_->isChecked()
+          ? "警告：请先导入需要使用的图标。"
+          : "警告：请在图标预览中选择一个遮挡图标。");
+      return;
+    }
+  }
   const QList<ImageTab> inputs = images_;
   const int startIndex = resume ? qBound(0, nextImageIndex_, inputs.size()) : 0;
   if (!resume) {
@@ -749,8 +967,8 @@ void ImageWorkspace::runTask(bool encrypt, bool resume) {
 }
 
 void ImageWorkspace::refreshPreview(ImageTab& tab) {
-  if (tab.left) tab.left->setPixmap(preview(tab.source));
-  if (tab.right) tab.right->setPixmap(preview(tab.encrypted.isNull() ? tab.decrypted : tab.encrypted));
+  if (tab.left) tab.left->setImage(tab.source);
+  if (tab.right) tab.right->setImage(tab.encrypted.isNull() ? tab.decrypted : tab.encrypted);
 }
 
 void ImageWorkspace::saveOutputs() {
@@ -772,6 +990,17 @@ void ImageWorkspace::saveOutputs() {
     }
     appendLog("已保存: " + output);
   }
+}
+
+void ImageWorkspace::saveImageAs(const QImage& image, const QString& suggestedName) {
+  const QString output = QFileDialog::getSaveFileName(this, "另存为", suggestedName,
+      "PNG 图片 (*.png)");
+  if (output.isEmpty()) return;
+  if (!ImageEffects::savePng(image, output)) {
+    appendLog("保存失败: " + output);
+    return;
+  }
+  appendLog("已保存: " + output);
 }
 
 void ImageWorkspace::clearImages() {

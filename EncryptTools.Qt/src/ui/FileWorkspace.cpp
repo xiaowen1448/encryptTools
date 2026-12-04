@@ -50,6 +50,7 @@
 #include <QUrl>
 #include <QUuid>
 #include <QThreadPool>
+#include <QToolButton>
 #include <QTimer>
 
 #include <cmath>
@@ -319,6 +320,7 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   mainLayout->setContentsMargins(0, 8, 10, 8);
   mainLayout->setSpacing(8);
   auto* controlsPanel = new QFrame(this);
+  controlsPanel_ = controlsPanel;
   controlsPanel->setObjectName("controlPanel");
   controlsPanel->setStyleSheet(
       "QFrame#controlPanel { background: #f8fafc; border: 1px solid #e2e8f0; "
@@ -672,13 +674,42 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   contentSplitter_->setSizes({420, 120});
   workspaceSplitter_ = new QSplitter(Qt::Vertical, this);
   workspaceSplitter_->setObjectName("workspaceSplitter");
+  workspaceSplitter_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   workspaceSplitter_->setChildrenCollapsible(false);
-  workspaceSplitter_->setHandleWidth(6);
+  workspaceSplitter_->setHandleWidth(1);
+  workspaceSplitter_->setCollapsible(0, true);
+  workspaceSplitter_->setCollapsible(1, false);
   workspaceSplitter_->setStyleSheet(
-      "QSplitter::handle { background: #e2e8f0; }"
+      "QSplitter::handle { background: #e2e8f0; width: 1px; height: 1px; }"
       "QSplitter::handle:hover { background: #cbd5e1; }");
   workspaceSplitter_->addWidget(controlsPanel);
   workspaceSplitter_->addWidget(contentSplitter_);
+  collapseButton_ = new QToolButton(this);
+  collapseButton_->setObjectName("collapseControlsButton");
+  collapseButton_->setFixedSize(22, 18);
+  collapseButton_->setCursor(Qt::PointingHandCursor);
+  collapseButton_->setArrowType(Qt::UpArrow);
+  collapseButton_->setToolTip("折叠或展开按钮区域");
+  collapseButton_->setStyleSheet(
+      "QToolButton { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; }"
+      "QToolButton:hover { background: #cbd5e1; }");
+  auto updateCollapseButtonPosition = [this] {
+    const QPoint contentPosition = contentSplitter_->mapTo(this, QPoint(0, 0));
+    const int buttonY = controlsCollapsed_ ? contentPosition.y() + 2
+                                           : contentPosition.y() - collapseButton_->height();
+    collapseButton_->move(contentPosition.x() +
+                          (contentSplitter_->width() - collapseButton_->width()) / 2,
+                          buttonY);
+    collapseButton_->raise();
+  };
+  workspaceSplitter_->installEventFilter(this);
+  contentSplitter_->installEventFilter(this);
+  connect(workspaceSplitter_, &QSplitter::splitterMoved, this,
+          [updateCollapseButtonPosition] { updateCollapseButtonPosition(); });
+  QTimer::singleShot(0, this, updateCollapseButtonPosition);
+  connect(collapseButton_, &QToolButton::clicked, this, [this] {
+    setControlsCollapsed(!controlsCollapsed_);
+  });
   workspaceSplitter_->setStretchFactor(0, 0);
   workspaceSplitter_->setStretchFactor(1, 1);
   workspaceSplitter_->setSizes({qMax(160, controlsPanel->sizeHint().height()), 400});
@@ -807,6 +838,7 @@ void FileWorkspace::loadSettings() {
   QSettings settings;
   workspaceSplitter_->restoreState(settings.value("FileEncryption/WorkspaceSplitterV2").toByteArray());
   contentSplitter_->restoreState(settings.value("FileEncryption/ContentSplitterV2").toByteArray());
+  setControlsCollapsed(settings.value("FileEncryption/ControlsCollapsed", false).toBool());
   algorithmCombo_->setCurrentIndex(qBound(0, settings.value("FileEncryption/Algorithm", 0).toInt(), 1));
   QString suffix = settings.value("FileEncryption/Suffix", ".enc2").toString();
   if (suffix.isEmpty()) suffix = ".enc2";
@@ -834,6 +866,7 @@ void FileWorkspace::saveSettings() {
   QSettings settings;
   settings.setValue("FileEncryption/WorkspaceSplitterV2", workspaceSplitter_->saveState());
   settings.setValue("FileEncryption/ContentSplitterV2", contentSplitter_->saveState());
+  settings.setValue("FileEncryption/ControlsCollapsed", controlsCollapsed_);
   settings.setValue("FileEncryption/Algorithm", algorithmCombo_->currentIndex());
   settings.setValue("FileEncryption/Suffix", suffixCombo_->currentText().trimmed());
   settings.setValue("FileEncryption/Overwrite", overwriteCheck_->isChecked());
@@ -1686,6 +1719,16 @@ void FileWorkspace::showPasswordFileDetails(int row) {
 }
 
 bool FileWorkspace::eventFilter(QObject* watched, QEvent* event) {
+  if ((watched == workspaceSplitter_ || watched == contentSplitter_) &&
+      (event->type() == QEvent::Resize || event->type() == QEvent::Move)) {
+    const QPoint contentPosition = contentSplitter_->mapTo(this, QPoint(0, 0));
+    const int buttonY = controlsCollapsed_ ? contentPosition.y() + 2
+                                           : contentPosition.y() - collapseButton_->height();
+    collapseButton_->move(contentPosition.x() +
+                          (contentSplitter_->width() - collapseButton_->width()) / 2,
+                          buttonY);
+    collapseButton_->raise();
+  }
   if (passwordDetailsPopup_ && watched == passwordDetailsPopup_.data() &&
       event->type() == QEvent::Leave) {
     if (passwordDetailsPopup_) passwordDetailsPopup_->deleteLater();
@@ -2063,6 +2106,28 @@ void FileWorkspace::setBusy(bool busy) {
     totalProgressLabel_->show();
   }
   optionsBox_->setEnabled(!busy);
+}
+
+void FileWorkspace::setControlsCollapsed(bool collapsed) {
+  if (controlsCollapsed_ == collapsed) return;
+  if (collapsed) {
+    expandedSplitterSizes_ = workspaceSplitter_->sizes();
+  }
+  controlsCollapsed_ = collapsed;
+  controlsPanel_->setVisible(!collapsed);
+  collapseButton_->setArrowType(collapsed ? Qt::DownArrow : Qt::UpArrow);
+  if (!collapsed && !expandedSplitterSizes_.isEmpty()) {
+    workspaceSplitter_->setSizes(expandedSplitterSizes_);
+  }
+  QTimer::singleShot(0, this, [this] {
+    const QPoint contentPosition = contentSplitter_->mapTo(this, QPoint(0, 0));
+    const int buttonY = controlsCollapsed_ ? contentPosition.y() + 2
+                                           : contentPosition.y() - collapseButton_->height();
+    collapseButton_->move(contentPosition.x() +
+                          (contentSplitter_->width() - collapseButton_->width()) / 2,
+                          buttonY);
+    collapseButton_->raise();
+  });
 }
 
 void FileWorkspace::appendLog(const QString& message) {

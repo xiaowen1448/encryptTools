@@ -15,6 +15,8 @@ class QTabWidget;
 class QTextEdit;
 class QLabel;
 class QSplitter;
+class QToolButton;
+class ZoomableImageView;
 
 class ImageWorkspace : public QWidget {
   Q_OBJECT
@@ -30,15 +32,16 @@ public:
   void requestStop();
 
 protected:
+  bool eventFilter(QObject* watched, QEvent* event) override;
   void dragEnterEvent(QDragEnterEvent* event) override;
   void dropEvent(QDropEvent* event) override;
 
 private slots:
-  void selectImages();
   void importIcons(bool fromDirectory);
   void encryptImages();
   void decryptImages();
   void saveOutputs();
+  void saveImageAs(const QImage& image, const QString& suggestedName);
   void clearImages();
 
 private:
@@ -48,16 +51,18 @@ private:
     QImage encrypted;
     QImage decrypted;
     ImageEffects::Options options;
-    QLabel* left = nullptr;
-    QLabel* right = nullptr;
+    ZoomableImageView* left = nullptr;
+    ZoomableImageView* right = nullptr;
   };
 
   void addImage(const QString& path);
   void refreshPreview(ImageTab& tab);
   void refreshIcons();
+  void updateIconSelectionState();
   QString selectedPassword() const;
   void appendLog(const QString& message);
   void setBusy(bool busy);
+  void setControlsCollapsed(bool collapsed);
   void runTask(bool encrypt, bool resume = false);
 
   QComboBox* passwordCombo_;
@@ -68,6 +73,7 @@ private:
   QCheckBox* pixelationCheck_;
   QCheckBox* overlayCheck_;
   QCheckBox* randomizeCheck_;
+  QCheckBox* useAllIconsCheck_;
   QLineEdit* opacityEdit_;
   QPushButton* encryptButton_;
   QPushButton* decryptButton_;
@@ -75,6 +81,10 @@ private:
   QPushButton* cancelButton_;
   QTabWidget* tabs_;
   QTextEdit* log_;
+  QWidget* controlsPanel_ = nullptr;
+  QToolButton* collapseButton_ = nullptr;
+  QList<int> expandedSplitterSizes_;
+  bool controlsCollapsed_ = false;
   QSplitter* workspaceSplitter_ = nullptr;
   QSplitter* contentSplitter_ = nullptr;
   QStringList iconPaths_;

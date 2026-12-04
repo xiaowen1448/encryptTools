@@ -21,6 +21,7 @@ class QDialog;
 class QTableWidget;
 class QTextEdit;
 class QSplitter;
+class QToolButton;
 
 class FileWorkspace : public QWidget {
   Q_OBJECT
@@ -96,8 +97,13 @@ private:
   void showEncryptedFileInfo(int row);
   void showPasswordFileDetails(int row);
   void loadSettings();
+  void setControlsCollapsed(bool collapsed);
 
   QGroupBox* optionsBox_;
+  QWidget* controlsPanel_ = nullptr;
+  QToolButton* collapseButton_ = nullptr;
+  QList<int> expandedSplitterSizes_;
+  bool controlsCollapsed_ = false;
   QSplitter* workspaceSplitter_ = nullptr;
   QSplitter* contentSplitter_ = nullptr;
   QComboBox* passwordCombo_;
