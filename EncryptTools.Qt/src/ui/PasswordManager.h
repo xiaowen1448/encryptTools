@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDialog>
+#include <functional>
 
 class QListWidget;
 class QLineEdit;
@@ -10,7 +11,8 @@ class QTextEdit;
 class PasswordManager : public QDialog {
   Q_OBJECT
 public:
-  explicit PasswordManager(QWidget* parent = nullptr);
+  explicit PasswordManager(QWidget* parent = nullptr,
+                           std::function<void(const QString&)> logHandler = {});
 
 private slots:
   void createPassword();
@@ -25,9 +27,11 @@ private slots:
 
 private:
   QString selectedPath() const;
+  void logMessage(const QString& message);
 
   QListWidget* list_;
   QLineEdit* name_;
   QLineEdit* password_;
   QPushButton* saveButton_;
+  std::function<void(const QString&)> logHandler_;
 };

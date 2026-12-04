@@ -4,21 +4,21 @@
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QLineEdit>
-#include <QMessageBox>
 #include <QPushButton>
 
 #include "core/AppPaths.h"
 #include "core/PasswordService.h"
+#include "core/Logger.h"
 
-CreatePasswordDialog::CreatePasswordDialog(QWidget* parent) : QDialog(parent) {
+CreatePasswordDialog::CreatePasswordDialog(QWidget* parent,
+                                           std::function<void(const QString&)> logHandler)
+  : QDialog(parent), logHandler_(std::move(logHandler)) {
   setWindowTitle("创建密码文件");
   setFixedSize(380, 260);
   setStyleSheet(
     "QDialog { background: #ffffff; }"
     "QLineEdit { padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; }"
-    "QLineEdit:focus { border-color: #40a7e3; }"
-    "QPushButton { padding: 6px 14px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; }"
-    "QPushButton:hover { background: #f1f1f1; }");
+    "QLineEdit:focus { border-color: #40a7e3; }");
   randomPassword_ = new QCheckBox("随机密码", this);
   randomPassword_->setChecked(true);
   randomName_ = new QCheckBox("随机文件名", this);
@@ -63,16 +63,16 @@ CreatePasswordDialog::CreatePasswordDialog(QWidget* parent) : QDialog(parent) {
 void CreatePasswordDialog::save() {
   const QString password = password1_->text();
   if (password != password2_->text()) {
-    QMessageBox::warning(this, "错误", "两次输入的密码不一致。");
+    if (logHandler_) logHandler_("警告：两次输入的密码不一致。");
     return;
   }
   if (!PasswordService::validateComplexity(password)) {
-    QMessageBox::warning(this, "错误", "密码至少12位，需包含大小写字母、数字和特殊字符。");
+    if (logHandler_) logHandler_("警告：密码至少12位，需包含大小写字母、数字和特殊字符。");
     return;
   }
   QString name = name_->text().trimmed();
   if (name.isEmpty()) {
-    QMessageBox::warning(this, "错误", "请输入文件名。");
+    if (logHandler_) logHandler_("警告：请输入文件名。");
     return;
   }
   if (!name.endsWith(".pwd", Qt::CaseInsensitive)) name += ".pwd";
@@ -80,6 +80,6 @@ void CreatePasswordDialog::save() {
     PasswordService::save(password, AppPaths::passwordDirectory() + "/" + name);
     accept();
   } catch (const std::exception& error) {
-    QMessageBox::warning(this, "错误", error.what());
+    if (logHandler_) logHandler_(QString("警告：%1").arg(error.what()));
   }
 }

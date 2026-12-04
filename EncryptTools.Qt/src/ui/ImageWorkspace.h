@@ -14,15 +14,18 @@ class QPushButton;
 class QTabWidget;
 class QTextEdit;
 class QLabel;
+class QSplitter;
 
 class ImageWorkspace : public QWidget {
   Q_OBJECT
 signals:
   void logMessage(const QString& message);
   void taskFinished();
+  void taskPositionChanged(int nextIndex);
 
 public:
   explicit ImageWorkspace(QWidget* parent = nullptr);
+  ~ImageWorkspace() override;
   void refreshPasswords();
   void requestStop();
 
@@ -55,7 +58,7 @@ private:
   QString selectedPassword() const;
   void appendLog(const QString& message);
   void setBusy(bool busy);
-  void runTask(bool encrypt);
+  void runTask(bool encrypt, bool resume = false);
 
   QComboBox* passwordCombo_;
   QComboBox* modeCombo_;
@@ -72,7 +75,13 @@ private:
   QPushButton* cancelButton_;
   QTabWidget* tabs_;
   QTextEdit* log_;
+  QSplitter* workspaceSplitter_ = nullptr;
+  QSplitter* contentSplitter_ = nullptr;
   QStringList iconPaths_;
   QList<ImageTab> images_;
   std::atomic_bool cancelRequested_{false};
+  bool resumeAvailable_ = false;
+  bool taskRunning_ = false;
+  bool lastEncrypt_ = false;
+  int nextImageIndex_ = 0;
 };

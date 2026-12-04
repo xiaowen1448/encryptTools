@@ -20,6 +20,7 @@ class QLabel;
 class QDialog;
 class QTableWidget;
 class QTextEdit;
+class QSplitter;
 
 class FileWorkspace : public QWidget {
   Q_OBJECT
@@ -35,14 +36,16 @@ signals:
                               qint64 totalBytes, qint64 elapsedMilliseconds,
                               qint64 remainingMilliseconds);
   void taskFinished();
+  void taskPositionChanged(int processedFiles);
 
 public:
   explicit FileWorkspace(QWidget* parent = nullptr);
   void refreshPasswords();
-  void updatePasswordButtonText();
+  void updatePasswordSelectionText();
   void applyPaths(const QStringList& paths);
   void requestStop();
   void saveSettings();
+  void postLog(const QString& message);
   bool hasActiveTask() const;
   bool hasPreviewFiles() const;
   bool saveTaskProgress(const QString& filePath) const;
@@ -54,13 +57,10 @@ protected:
   void dropEvent(QDropEvent* event) override;
 
 private slots:
-  void addFiles();
-  void addFolder();
   void pastePaths();
   void clearList();
   void refreshWorkspace();
   void startEncrypt();
-  void startSmartEncrypt();
   void startDecrypt();
   void updateHeaderInfos();
   void cancel();
@@ -78,7 +78,7 @@ private slots:
   void changePageSize(int index);
 
 private:
-  void runTask(bool encrypt, bool resume = false, bool smartEncrypt = false);
+  void runTask(bool encrypt, bool resume = false, bool allowEncrypted = false);
   QString selectedPasswords(QList<QByteArray>& fingerprints, QStringList& names) const;
   void rebuildTable();
   void appendLog(const QString& message);
@@ -89,7 +89,6 @@ private:
   void updateFileCounts();
   void refreshPasswordFileValidation();
   void refreshWorkspaceAfterTask();
-  int completedTaskFileCount() const;
   QString cellDisplayText(int row, int column) const;
   void copyCellText(int row, int column);
   void copyRowText(int row);
@@ -98,7 +97,9 @@ private:
   void loadSettings();
 
   QGroupBox* optionsBox_;
-  QPushButton* passwordButton_;
+  QSplitter* workspaceSplitter_ = nullptr;
+  QSplitter* contentSplitter_ = nullptr;
+  QComboBox* passwordCombo_;
   QStringList selectedPasswordPaths_;
   QComboBox* algorithmCombo_;
   QComboBox* suffixCombo_;
@@ -106,7 +107,6 @@ private:
   QCheckBox* recursiveCheck_;
   QCheckBox* randomNameCheck_;
   QPushButton* encryptButton_;
-  QPushButton* smartEncryptButton_;
   QPushButton* decryptButton_;
   QPushButton* updateHeaderButton_;
   QPushButton* cancelButton_;
@@ -145,7 +145,6 @@ private:
   bool busy_ = false;
   bool lastEncrypt_ = true;
   bool lastAllowEncrypted_ = false;
-  bool lastSmartEncrypt_ = false;
   bool resumeAvailable_ = false;
   enum class TaskKind { FileCrypto, HeaderUpdate };
   TaskKind taskKind_ = TaskKind::FileCrypto;

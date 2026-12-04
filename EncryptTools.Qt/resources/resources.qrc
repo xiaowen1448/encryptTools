@@ -8,5 +8,7 @@
     <file>icons/help-circle.svg</file>
     <file>icons/info-circle.svg</file>
     <file>icons/chevron-down.svg</file>
+    <file>icons/checkbox-checked.svg</file>
+    <file>icons/checkbox-unchecked.svg</file>
   </qresource>
 </RCC>

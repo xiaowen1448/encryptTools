@@ -23,12 +23,13 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QListWidgetItem>
-#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPalette>
 #include <QPainter>
 #include <QPixmap>
 #include <QPushButton>
+#include <QSettings>
+#include <QSplitter>
 #include <QScreen>
 #include <QSizeGrip>
 #include <QStyle>
@@ -40,69 +41,10 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
-#ifdef Q_OS_WIN
-#include <windows.h>
-#endif
-
-namespace {
-#ifdef Q_OS_WIN
-class NativeCaptionButton : public QToolButton {
-public:
-  enum class Kind { Minimize, Maximize, Close };
-
-  NativeCaptionButton(Kind kind, QWidget* parent)
-    : QToolButton(parent), kind_(kind) {
-    const qreal scale = qMax(1.0, devicePixelRatioF());
-    const uint dpi = qMax(96u, static_cast<uint>(qRound(scale * 96.0)));
-    nativeSize_ = QSize(qMax(32, qRound(GetSystemMetricsForDpi(SM_CXSIZE, dpi) / scale)),
-                        qMax(22, qRound(GetSystemMetricsForDpi(SM_CYSIZE, dpi) / scale)));
-    setFixedSize(nativeSize_);
-    setFocusPolicy(Qt::NoFocus);
-    setCursor(Qt::ArrowCursor);
-    setAttribute(Qt::WA_Hover);
-    setAttribute(Qt::WA_OpaquePaintEvent);
-    setStyleSheet("QToolButton { background: transparent; border: none; padding: 0; margin: 0; }");
-  }
-
-  void setRestored(bool restored) {
-    if (restored_ == restored) return;
-    restored_ = restored;
-    update();
-  }
-
-protected:
-  QSize sizeHint() const override { return nativeSize_; }
-
-  void paintEvent(QPaintEvent*) override {
-    QPainter painter(this);
-    if (isEnabled() && (underMouse() || isDown())) {
-      QColor hover = kind_ == Kind::Close
-          ? (isDown() ? QColor(164, 29, 29) : QColor(196, 43, 28))
-          : (isDown() ? QColor(212, 212, 212) : QColor(233, 233, 233));
-      painter.fillRect(rect(), hover);
-    }
-    painter.setPen(kind_ == Kind::Close
-        ? (isEnabled() && (underMouse() || isDown()) ? QColor(Qt::white)
-                                                    : palette().color(QPalette::Text))
-        : QColor(95, 99, 104));
-    QFont font("Segoe UI", 9);
-    painter.setFont(font);
-    const QString text = kind_ == Kind::Close ? "×"
-        : kind_ == Kind::Minimize ? "−"
-        : restored_ ? "❐" : "□";
-    painter.drawText(rect(), Qt::AlignCenter, text);
-  }
-
-private:
-  Kind kind_;
-  QSize nativeSize_;
-  bool restored_ = false;
-};
-#endif
-}
-
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
+#ifndef Q_OS_WIN
   setWindowFlags(Qt::FramelessWindowHint | Qt::Window);
+#endif
   setWindowTitle("encryptTools");
   setWindowIcon(QIcon());
   QScreen* screen = QApplication::screenAt(QCursor::pos());
@@ -116,24 +58,36 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     resize(720, 700);
     setMinimumSize(720, 520);
   }
+  QSettings settings;
+  restoreGeometry(settings.value("MainWindow/Geometry").toByteArray());
+  if (settings.value("MainWindow/Maximized", false).toBool()) showMaximized();
   setStyleSheet(
     "QWidget { color: #1e293b; }"
-    "QPushButton { padding: 6px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; }"
+    "QSplitter::handle:horizontal { background: #e2e8f0; width: 6px; }"
+    "QSplitter::handle:hover { background: #cbd5e1; }"
+    "QToolTip { color: #f8fafc; background-color: #1e293b; border: 1px solid #334155; "
+    "border-radius: 6px; padding: 6px 9px; }"
+    "QPushButton { padding: 6px 12px; border: 1px solid #cbd5e1; "
+    "border-radius: 6px; background: #ffffff; color: #1e293b; }"
     "QPushButton:hover { background: #f1f5f9; border-color: #94a3b8; }"
-    "QPushButton:pressed { background: #e2e8f0; }"
+    "QPushButton:pressed { background: #e2e8f0; border-color: #64748b; }"
+    "QPushButton:disabled { background: #f1f5f9; border-color: #e2e8f0; color: #94a3b8; }"
     "QComboBox { padding: 7px 10px; border: 1px solid #e2e8f0; border-radius: 10px; background: #ffffff; color: #1e293b; }"
     "QComboBox:hover { border-color: #cbd5e1; background: #f8fafc; }"
     "QComboBox:focus { border-color: #2563eb; }"
     "QComboBox:disabled { color: #94a3b8; background: #f8fafc; border-color: #e2e8f0; }"
-    "QComboBox::drop-down { border: none; width: 26px; }"
-    "QComboBox::down-arrow { image: url(:/icons/chevron-down.svg); width: 16px; height: 16px; margin-right: 6px; }"
+    "QComboBox::drop-down { border: none; width: 24px; }"
+    "QComboBox::down-arrow { image: url(:/icons/chevron-down.svg); width: 16px; height: 16px; margin-right: 5px; }"
     "QComboBox QAbstractItemView { background: #ffffff; color: #1e293b; border: 1px solid #e2e8f0; border-radius: 10px; padding: 6px; outline: 0; selection-background-color: #eaf2ff; selection-color: #1e293b; }"
     "QComboBox QAbstractItemView::item { border-radius: 7px; padding: 7px 9px; min-height: 18px; }"
     "QComboBox QAbstractItemView::item:hover { background: #f1f5f9; }"
     "QComboBox QAbstractItemView::item:selected { background: #eaf2ff; color: #1d4ed8; }"
-    "QGroupBox { margin-top: 10px; padding: 10px; border: 1px solid #e2e8f0; border-radius: 8px; font-weight: 600; }"
-    "QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 10px; padding: 0 4px; color: #334155; }"
-    "QCheckBox { spacing: 6px; }"
+    "QGroupBox { margin-top: 10px; padding: 10px; border: none; border-radius: 8px; font-weight: 600; }"
+    "QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 0; padding: 0; color: #334155; }"
+    "QCheckBox { spacing: 8px; }"
+    "QCheckBox::indicator { width: 20px; height: 20px; }"
+    "QCheckBox::indicator:unchecked { image: url(:/icons/checkbox-unchecked.svg); }"
+    "QCheckBox::indicator:checked { image: url(:/icons/checkbox-checked.svg); }"
     "QScrollBar:vertical { background: transparent; width: 8px; margin: 2px 2px 2px 0; }"
     "QScrollBar::handle:vertical { background: #cbd5e1; min-height: 20px; border-radius: 3px; }"
     "QScrollBar::handle:vertical:hover { background: #94a3b8; }"
@@ -146,11 +100,14 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; }");
 
   auto* central = new QWidget(this);
+#ifndef Q_OS_WIN
   qApp->installEventFilter(this);
+#endif
   auto* centralLayout = new QVBoxLayout(central);
   centralLayout->setContentsMargins(0, 0, 0, 0);
   centralLayout->setSpacing(0);
 
+#ifndef Q_OS_WIN
   titleBar_ = new QFrame(central);
   titleBar_->setFixedHeight(52);
   titleBar_->setStyleSheet("QFrame { background: #f8fafc; border-bottom: 1px solid #e2e8f0; }");
@@ -164,11 +121,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   titleLayout->setSpacing(12);
 #endif
 
-#ifdef Q_OS_WIN
-  auto* minimizeButton = new NativeCaptionButton(NativeCaptionButton::Kind::Minimize, titleBar_);
-#else
   auto* minimizeButton = new QToolButton(titleBar_);
-#endif
 #ifdef Q_OS_MACOS
   minimizeButton->setText("−");
   minimizeButton->setObjectName("minimizeButton");
@@ -177,17 +130,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   minimizeButton->setIcon(style()->standardIcon(QStyle::SP_TitleBarMinButton));
   minimizeButton->setIconSize(QSize(18, 18));
   minimizeButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
-#ifndef Q_OS_WIN
   minimizeButton->setFixedSize(46, 32);
-#endif
 #endif
   minimizeButton->setFocusPolicy(Qt::NoFocus);
   minimizeButton->setAccessibleName("最小化");
-#ifdef Q_OS_WIN
-  auto* maximizeButton = new NativeCaptionButton(NativeCaptionButton::Kind::Maximize, titleBar_);
-#else
   auto* maximizeButton = new QToolButton(titleBar_);
-#endif
 #ifdef Q_OS_MACOS
   maximizeButton->setText("+");
   maximizeButton->setObjectName("maximizeButton");
@@ -197,17 +144,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   maximizeButton->setIconSize(QSize(18, 18));
   maximizeButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
   maximizeButton->setObjectName("maximizeButton");
-#ifndef Q_OS_WIN
   maximizeButton->setFixedSize(46, 32);
-#endif
 #endif
   maximizeButton->setFocusPolicy(Qt::NoFocus);
   maximizeButton->setAccessibleName("最大化或还原");
-#ifdef Q_OS_WIN
-  auto* closeButton = new NativeCaptionButton(NativeCaptionButton::Kind::Close, titleBar_);
-#else
   auto* closeButton = new QToolButton(titleBar_);
-#endif
 #ifdef Q_OS_MACOS
   closeButton->setText("×");
   closeButton->setObjectName("closeButton");
@@ -217,9 +158,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   closeButton->setIconSize(QSize(18, 18));
   closeButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
   closeButton->setObjectName("closeButton");
-#ifndef Q_OS_WIN
   closeButton->setFixedSize(46, 32);
-#endif
 #endif
   closeButton->setFocusPolicy(Qt::NoFocus);
   closeButton->setAccessibleName("关闭");
@@ -270,15 +209,19 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     isMaximized() ? showNormal() : showMaximized();
   });
   connect(closeButton, &QToolButton::clicked, this, &QWidget::close);
+#endif
 
-  auto* content = new QWidget(central);
-  auto* layout = new QHBoxLayout(content);
-  layout->setContentsMargins(0, 0, 0, 0);
-  layout->setSpacing(0);
-  centralLayout->addWidget(content, 1);
+  mainSplitter_ = new QSplitter(Qt::Horizontal, this);
+  mainSplitter_->setObjectName("mainSplitter");
+  mainSplitter_->setChildrenCollapsible(false);
+  mainSplitter_->setHandleWidth(6);
+  centralLayout->addWidget(mainSplitter_, 1);
 
-  auto* sidebar = new QWidget(content);
-  sidebar->setFixedWidth(180);
+  auto* sidebar = new QWidget(mainSplitter_);
+  sidebar->setMinimumWidth(150);
+  QFont sidebarFont = sidebar->font();
+  sidebarFont.setPointSize(sidebarFont.pointSize() + 1);
+  sidebar->setFont(sidebarFont);
   auto* sidebarLayout = new QVBoxLayout(sidebar);
   sidebarLayout->setContentsMargins(10, 10, 10, 10);
   sidebarLayout->setSpacing(0);
@@ -335,7 +278,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(helpButton, &QToolButton::clicked, this, &MainWindow::showHelp);
   connect(aboutButton, &QToolButton::clicked, this, &MainWindow::showAbout);
 
-  pages_ = new QStackedWidget(content);
+  pages_ = new QStackedWidget(mainSplitter_);
   fileWorkspace_ = new FileWorkspace(pages_);
   imageWorkspace_ = new ImageWorkspace(pages_);
   logWorkspace_ = new LogWorkspace(pages_);
@@ -343,8 +286,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   pages_->addWidget(imageWorkspace_);
   pages_->addWidget(logWorkspace_);
 
-  layout->addWidget(sidebar);
-  layout->addWidget(pages_, 1);
+  mainSplitter_->addWidget(sidebar);
+  mainSplitter_->addWidget(pages_);
+  mainSplitter_->setStretchFactor(0, 0);
+  mainSplitter_->setStretchFactor(1, 1);
+  mainSplitter_->setSizes({180, 520});
+  mainSplitter_->restoreState(settings.value("MainWindow/MainSplitter").toByteArray());
   setCentralWidget(central);
   statusBar()->setStyleSheet("QStatusBar { background: #f8fafc; color: #64748b; border-top: 1px solid #e2e8f0; }");
   statusBar()->showMessage("就绪");
@@ -356,50 +303,38 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 }
 
 MainWindow::~MainWindow() {
+#ifndef Q_OS_WIN
   if (resizeCursorActive_) QApplication::restoreOverrideCursor();
+#endif
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
   const bool taskActive = fileWorkspace_->hasActiveTask();
   if (taskActive || fileWorkspace_->hasPreviewFiles()) {
-    QMessageBox prompt(this);
-    prompt.setIcon(QMessageBox::Question);
-    prompt.setWindowTitle("保存任务进度");
-    prompt.setText(taskActive
-        ? "当前文件任务尚未完成，是否保存进度并退出？"
-        : "当前文件预览列表尚未清空，是否保存并退出？");
-    QPushButton* saveAndExit = prompt.addButton("保存并退出", QMessageBox::AcceptRole);
-    prompt.addButton("取消", QMessageBox::RejectRole);
-    QPushButton* discardAndExit = prompt.addButton("不保存并退出", QMessageBox::DestructiveRole);
-    prompt.setDefaultButton(saveAndExit);
-    prompt.exec();
-    const QAbstractButton* clickedButton = prompt.clickedButton();
-    if (clickedButton != saveAndExit && clickedButton != discardAndExit) {
-      event->ignore();
-      return;
-    }
+    fileWorkspace_->postLog("警告：检测到未完成的任务或文件列表，正在保存进度并退出。");
 
     if (taskActive) {
       fileWorkspace_->requestStop();
       QThreadPool::globalInstance()->clear();
       if (!QThreadPool::globalInstance()->waitForDone(5000)) {
-        QMessageBox::warning(this, "提示", "任务正在停止，请稍后再试。");
+        fileWorkspace_->postLog("警告：任务正在停止，请稍后再试。");
         event->ignore();
         return;
       }
       QCoreApplication::processEvents();
     }
-    if (clickedButton == saveAndExit) {
-      if (!fileWorkspace_->saveTaskProgress(AppPaths::taskProgressPath())) {
-        QMessageBox::warning(this, "提示", "任务进度保存失败，未退出程序。");
-        event->ignore();
-        return;
-      }
-    } else {
-      QFile::remove(AppPaths::taskProgressPath());
+    if (!fileWorkspace_->saveTaskProgress(AppPaths::taskProgressPath())) {
+      fileWorkspace_->postLog("警告：任务进度保存失败，未退出程序。");
+      event->ignore();
+      return;
     }
   }
 
+  QSettings settings;
+  settings.setValue("MainWindow/Geometry", saveGeometry());
+  settings.setValue("MainWindow/Maximized", isMaximized());
+  settings.setValue("MainWindow/MainSplitter", mainSplitter_->saveState());
+  settings.sync();
   fileWorkspace_->saveSettings();
   Logger::writeInternal("Application closing");
   fileWorkspace_->requestStop();
@@ -413,40 +348,27 @@ void MainWindow::promptRestoreTask() {
   const QString progressPath = AppPaths::taskProgressPath();
   if (!QFileInfo::exists(progressPath)) return;
 
-  QMessageBox prompt(this);
-  prompt.setIcon(QMessageBox::Question);
-  prompt.setWindowTitle("发现未完成任务");
-  prompt.setText("检测到上次未完成的文件任务，是否加载保存的进度？");
-  QPushButton* loadProgress = prompt.addButton("加载进度", QMessageBox::AcceptRole);
-  prompt.addButton("不加载", QMessageBox::RejectRole);
-  prompt.setDefaultButton(loadProgress);
-  prompt.exec();
-  if (prompt.clickedButton() == loadProgress) {
-    if (!fileWorkspace_->loadTaskProgress(progressPath)) {
-      QMessageBox::warning(this, "提示", "任务进度文件损坏或无法读取，已创建新的工作区。");
-      QFile::remove(progressPath);
-    }
-  } else {
+  fileWorkspace_->postLog("检测到上次未完成的文件任务，正在自动加载保存的进度。");
+  if (!fileWorkspace_->loadTaskProgress(progressPath)) {
+    fileWorkspace_->postLog("警告：任务进度文件损坏或无法读取，已创建新的工作区。");
     QFile::remove(progressPath);
   }
 }
 
 void MainWindow::changeEvent(QEvent* event) {
   if (event->type() == QEvent::WindowStateChange) {
+#ifndef Q_OS_WIN
     resizing_ = false;
     dragging_ = false;
     if (resizeCursorActive_) {
       QApplication::restoreOverrideCursor();
       resizeCursorActive_ = false;
     }
+#endif
 #ifndef Q_OS_MACOS
     if (auto* button = findChild<QToolButton*>("maximizeButton")) {
-#ifdef Q_OS_WIN
-      static_cast<NativeCaptionButton*>(button)->setRestored(isMaximized());
-#else
       button->setIcon(style()->standardIcon(isMaximized()
           ? QStyle::SP_TitleBarNormalButton : QStyle::SP_TitleBarMaxButton));
-#endif
       button->setAccessibleName(isMaximized() ? "还原" : "最大化");
     }
 #endif
@@ -454,6 +376,7 @@ void MainWindow::changeEvent(QEvent* event) {
   QMainWindow::changeEvent(event);
 }
 
+#ifndef Q_OS_WIN
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
   auto* widget = qobject_cast<QWidget*>(watched);
   if (!widget || widget->window() != this || qobject_cast<QAbstractButton*>(watched))
@@ -536,7 +459,6 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
   }
   return QMainWindow::eventFilter(watched, event);
 }
-
 Qt::Edges MainWindow::edgesAt(const QPoint& globalPosition) const {
   if (isMaximized() || isFullScreen()) return {};
   const QPoint position = globalPosition - frameGeometry().topLeft();
@@ -568,6 +490,7 @@ void MainWindow::updateResizeCursor(Qt::Edges edges) {
   QApplication::setOverrideCursor(shape);
   resizeCursorActive_ = true;
 }
+#endif
 
 void MainWindow::onNavigationChanged(int row) {
   switch (row) {
@@ -580,7 +503,9 @@ void MainWindow::onNavigationChanged(int row) {
 }
 
 void MainWindow::managePasswords() {
-  PasswordManager dialog(this);
+  PasswordManager dialog(this, [this](const QString& message) {
+    fileWorkspace_->postLog(message);
+  });
   dialog.exec();
   fileWorkspace_->refreshPasswords();
   imageWorkspace_->refreshPasswords();
@@ -591,6 +516,7 @@ void MainWindow::showHelp() {
 }
 
 void MainWindow::showAbout() {
-  QMessageBox::about(this, "关于",
-    "encryptTools 4.5.3\n\n跨平台安全文件工作台\nQt 6 · OpenSSL · AES-256-GCM\n\n支持 Windows、Ubuntu / Linux 与 macOS。");
+  fileWorkspace_->postLog(
+      "encryptTools 4.5.3\n跨平台安全文件工作台\nQt 6 · OpenSSL · AES-256-GCM\n"
+      "支持 Windows、Ubuntu / Linux 与 macOS。");
 }

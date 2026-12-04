@@ -6,7 +6,6 @@
 #include <QFileDialog>
 #include <QHBoxLayout>
 #include <QLineEdit>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QTextEdit>
 #include <QUrl>
@@ -57,11 +56,16 @@ void LogWorkspace::refresh() {
 void LogWorkspace::openFolder() {
   const QString path = AppPaths::logDirectory();
   if (!QDir().mkpath(path)) {
-    QMessageBox::warning(this, "错误", QString("无法创建日志目录：%1").arg(path));
+    const QString message = QString("警告：无法创建日志目录：%1").arg(path);
+    text_->append(message);
+    Logger::write(message);
     return;
   }
-  if (!QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
-    QMessageBox::warning(this, "错误", QString("无法打开日志目录：%1").arg(path));
+  if (!QDesktopServices::openUrl(QUrl::fromLocalFile(path))) {
+    const QString message = QString("警告：无法打开日志目录：%1").arg(path);
+    text_->append(message);
+    Logger::write(message);
+  }
 }
 
 void LogWorkspace::loadCurrent() {

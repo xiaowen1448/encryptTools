@@ -165,4 +165,4 @@ SIGN_IDENTITY="Developer ID Application: Your Name" ./build-qt-macos.sh
 - macOS：`~/Library/Application Support/encryptTools`
 - Linux：`$XDG_DATA_HOME/encryptTools` 或 `~/.local/share/encryptTools`
 
-密码文件、导入图标、日志分别保存在数据目录的 `pwd`、`ico`、`log` 子目录；任务进度保存在数据目录的 `task-progress.json`。程序安装目录只保存程序文件，普通用户无需管理员权限即可维护这些数据。
+密码文件和导入图标分别保存在数据目录的 `pwd`、`ico` 子目录；任务进度保存在数据目录的 `task-progress.json`。日志保存在程序安装目录的 `log` 子目录，可通过日志页面的“打开日志目录”直接访问。

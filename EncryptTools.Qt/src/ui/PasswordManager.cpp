@@ -11,7 +11,6 @@
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSet>
@@ -24,6 +23,7 @@
 #include "core/AppPaths.h"
 #include "core/PasswordService.h"
 #include "CreatePasswordDialog.h"
+#include "core/Logger.h"
 
 namespace {
 
@@ -95,7 +95,9 @@ bool readZipPasswords(const QString& path, QList<ImportCandidate>& candidates,
 
 }
 
-PasswordManager::PasswordManager(QWidget* parent) : QDialog(parent) {
+PasswordManager::PasswordManager(QWidget* parent,
+                                 std::function<void(const QString&)> logHandler)
+  : QDialog(parent), logHandler_(std::move(logHandler)) {
   setWindowTitle("管理密码文件");
   setMinimumSize(620, 240);
   resize(620, 280);
@@ -104,9 +106,7 @@ PasswordManager::PasswordManager(QWidget* parent) : QDialog(parent) {
     "QListWidget { border: 1px solid #e2e8f0; border-radius: 6px; background: #ffffff; alternate-background-color: #fafafa; }"
     "QListWidget::item { padding: 6px 8px; }"
     "QListWidget::item:selected { background: #e5e5e5; color: #111827; }"
-    "QLineEdit { padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; }"
-    "QPushButton { padding: 6px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; }"
-    "QPushButton:hover { background: #f1f1f1; }");
+    "QLineEdit { padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; }");
   auto* layout = new QVBoxLayout(this);
   list_ = new QListWidget(this);
   list_->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -115,7 +115,6 @@ PasswordManager::PasswordManager(QWidget* parent) : QDialog(parent) {
   auto* newButton = new QPushButton("新建密码文件", this);
   auto* importButton = new QPushButton("导入密码文件", this);
   auto* deleteButton = new QPushButton("删除选中", this);
-  deleteButton->setStyleSheet("color:#dc2626;border-color:#fecaca;");
   auto* selectAllButton = new QPushButton("全选", this);
   auto* listButtons = new QHBoxLayout;
   listButtons->setSpacing(8);
@@ -139,6 +138,7 @@ PasswordManager::PasswordManager(QWidget* parent) : QDialog(parent) {
   auto* exportButton = new QPushButton("导出选中为 ZIP", this);
   auto* closeButton = new QPushButton("关闭", this);
   auto* buttons = new QHBoxLayout;
+  buttons->setSpacing(8);
   buttons->addWidget(generateButton);
   buttons->addWidget(copyButton);
   buttons->addWidget(saveButton_);
@@ -162,7 +162,7 @@ PasswordManager::PasswordManager(QWidget* parent) : QDialog(parent) {
 }
 
 void PasswordManager::createPassword() {
-  CreatePasswordDialog dialog(this);
+  CreatePasswordDialog dialog(this, logHandler_);
   if (dialog.exec() == QDialog::Accepted) refresh();
 }
 
@@ -180,17 +180,22 @@ QString PasswordManager::selectedPath() const {
   return item ? item->text() : QString();
 }
 
+void PasswordManager::logMessage(const QString& message) {
+  if (logHandler_) logHandler_(message);
+  else Logger::write(message);
+}
+
 void PasswordManager::loadSelected() {
   const QString path = selectedPath();
   if (path.isEmpty()) { name_->clear(); password_->clear(); saveButton_->setEnabled(false); return; }
   name_->setText(QFileInfo(path).fileName());
   try { password_->setText(PasswordService::load(path)); }
-  catch (const std::exception& error) { password_->clear(); QMessageBox::warning(this, "提示", error.what()); }
+  catch (const std::exception& error) { password_->clear(); logMessage(QString("警告：%1").arg(error.what())); }
   saveButton_->setEnabled(true);
 }
 
 void PasswordManager::generate() {
-  if (selectedPath().isEmpty()) { QMessageBox::information(this, "提示", "请先选择密码文件。"); return; }
+  if (selectedPath().isEmpty()) { logMessage("警告：请先选择密码文件。"); return; }
   password_->setText(PasswordService::generateSystemPassword());
 }
 
@@ -250,22 +255,16 @@ void PasswordManager::importFiles() {
     QString details;
     for (const ImportFailure& failure : failures)
       details += failure.source + "：" + failure.reason + "\n";
-    QMessageBox::warning(this, "没有可导入的密码文件", details);
+    logMessage("警告：没有可导入的密码文件。\n" + details);
     return;
   }
 
   QString failureDetails;
   for (const ImportFailure& failure : failures)
     failureDetails += failure.source + "：" + failure.reason + "\n";
-  QMessageBox confirm(this);
-  confirm.setWindowTitle("校验完成");
-  confirm.setIcon(QMessageBox::Question);
-  confirm.setText(QString("校验完成：有效 %1 个，失败 %2 个，覆盖 %3 个。\n\n是否导入有效文件？")
-                      .arg(valid.size()).arg(failures.size()).arg(overwriteCount));
-  if (!failureDetails.isEmpty()) confirm.setDetailedText(failureDetails);
-  confirm.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
-  confirm.setDefaultButton(QMessageBox::No);
-  if (confirm.exec() != QMessageBox::Yes) return;
+  logMessage(QString("密码文件校验完成：有效 %1 个，失败 %2 个，覆盖 %3 个。")
+      .arg(valid.size()).arg(failures.size()).arg(overwriteCount));
+  if (!failureDetails.isEmpty()) logMessage(failureDetails);
 
   int imported = 0;
   QStringList writeFailures;
@@ -286,25 +285,20 @@ void PasswordManager::importFiles() {
   QString result = QString("导入完成：成功 %1 个，失败 %2 个，覆盖 %3 个。")
       .arg(imported).arg(writeFailures.size()).arg(overwriteCount);
   if (!writeFailures.isEmpty()) result += "\n\n" + writeFailures.join("\n");
-  QMessageBox::information(this, "导入结果", result);
+  logMessage(result);
 }
 
 void PasswordManager::deleteSelected() {
   const QList<QListWidgetItem*> items = list_->selectedItems();
   if (items.isEmpty()) {
-    QMessageBox::information(this, "提示", "请先选择要删除的密码文件。");
+    logMessage("警告：请先选择要删除的密码文件。");
     return;
   }
   QStringList names;
   for (const QListWidgetItem* item : items)
     names.append(QFileInfo(item->text()).fileName());
-  const QMessageBox::StandardButton answer = QMessageBox::warning(
-      this, "确认删除密码文件",
-      QString("确定删除选中的 %1 个密码文件吗？\n\n"
-              "删除后，使用这些密码文件加密的文件将无法自动匹配或解密。\n\n%2")
-          .arg(items.size()).arg(names.join("\n")),
-      QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-  if (answer != QMessageBox::Yes) return;
+  logMessage(QString("警告：正在删除选中的 %1 个密码文件，删除后将无法自动匹配或解密。\n%2")
+      .arg(items.size()).arg(names.join("\n")));
 
   QStringList failures;
   int deleted = 0;
@@ -319,11 +313,10 @@ void PasswordManager::deleteSelected() {
   password_->clear();
   saveButton_->setEnabled(false);
   if (failures.isEmpty()) {
-    QMessageBox::information(this, "提示", QString("已删除 %1 个密码文件。").arg(deleted));
+    logMessage(QString("已删除 %1 个密码文件。").arg(deleted));
   } else {
-    QMessageBox::warning(this, "部分删除失败",
-        QString("已删除 %1 个，以下文件删除失败：\n%2")
-            .arg(deleted).arg(failures.join("\n")));
+    logMessage(QString("警告：已删除 %1 个，以下文件删除失败：\n%2")
+        .arg(deleted).arg(failures.join("\n")));
   }
 }
 
@@ -336,16 +329,16 @@ void PasswordManager::saveSelected() {
   try {
     PasswordService::save(password_->text(), newPath);
     if (newPath.compare(oldPath, Qt::CaseInsensitive) != 0 && !QFile::remove(oldPath))
-      QMessageBox::warning(this, "提示", "新文件已保存，但旧文件删除失败。");
+      logMessage("警告：新文件已保存，但旧文件删除失败。");
     refresh();
   } catch (const std::exception& error) {
-    QMessageBox::warning(this, "错误", error.what());
+    logMessage(QString("警告：%1").arg(error.what()));
   }
 }
 
 void PasswordManager::exportSelected() {
   const QList<QListWidgetItem*> items = list_->selectedItems();
-  if (items.isEmpty()) { QMessageBox::information(this, "提示", "请先选择要导出的密码文件。"); return; }
+  if (items.isEmpty()) { logMessage("警告：请先选择要导出的密码文件。"); return; }
   const QString destination = QFileDialog::getSaveFileName(this, "导出 ZIP", {}, "ZIP (*.zip)");
   if (destination.isEmpty()) return;
   archive* writer = archive_write_new();
@@ -353,7 +346,7 @@ void PasswordManager::exportSelected() {
   archive_write_set_format_zip(writer);
   if (archive_write_open_filename(writer, destination.toUtf8().constData()) != ARCHIVE_OK) {
     archive_write_free(writer);
-    QMessageBox::warning(this, "错误", "无法创建 ZIP 文件。");
+    logMessage("警告：无法创建 ZIP 文件。");
     return;
   }
   for (QListWidgetItem* item : items) {

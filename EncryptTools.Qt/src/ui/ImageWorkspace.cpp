@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QSettings>
 #include <QDir>
 #include <QDirIterator>
 #include <QFileDialog>
@@ -19,7 +20,6 @@
 #include <QModelIndex>
 #include <QMenu>
 #include <QMouseEvent>
-#include <QMessageBox>
 #include <QPainter>
 #include <QPushButton>
 #include <QPaintEvent>
@@ -252,6 +252,14 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(14, 12, 14, 12);
   layout->setSpacing(10);
+  auto* controlsPanel = new QFrame(this);
+  controlsPanel->setObjectName("controlPanel");
+  controlsPanel->setStyleSheet(
+      "QFrame#controlPanel { background: #f8fafc; border: none; "
+      "border-radius: 8px; }");
+  auto* controlsLayout = new QVBoxLayout(controlsPanel);
+  controlsLayout->setContentsMargins(10, 10, 10, 10);
+  controlsLayout->setSpacing(10);
 
   auto* options = new QGroupBox("图片处理选项", this);
   auto* optionsLayout = new QVBoxLayout(options);
@@ -365,53 +373,93 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   overlayRow->addWidget(iconBlockCombo_);
   overlayRow->addStretch();
   optionsLayout->addLayout(overlayRow);
-  layout->addWidget(options);
+  controlsLayout->addWidget(options);
 
   auto* actions = new QHBoxLayout;
-  actions->setSpacing(10);
-  encryptButton_ = new QPushButton("批量加密", this);
-  decryptButton_ = new QPushButton("批量解密", this);
+  actions->setSpacing(8);
+  encryptButton_ = new QPushButton("开始加密", this);
+  decryptButton_ = new QPushButton("开始解密", this);
   saveButton_ = new QPushButton("保存输出", this);
   auto* clearButton = new QPushButton("清空图片", this);
   cancelButton_ = new QPushButton("停止", this);
-  cancelButton_->setEnabled(false);
-  encryptButton_->setStyleSheet("background:#2563eb;color:white;padding:6px 12px;");
-  decryptButton_->setStyleSheet("background:#059669;color:white;padding:6px 12px;");
-  cancelButton_->setStyleSheet("background:#dc2626;color:white;padding:6px 12px;");
+  cancelButton_->hide();
   actions->addWidget(encryptButton_);
   actions->addWidget(decryptButton_);
   actions->addWidget(saveButton_);
   actions->addWidget(clearButton);
   actions->addWidget(cancelButton_);
   actions->addStretch();
-  layout->addLayout(actions);
+  controlsLayout->addLayout(actions);
   connect(encryptButton_, &QPushButton::clicked, this, &ImageWorkspace::encryptImages);
   connect(decryptButton_, &QPushButton::clicked, this, &ImageWorkspace::decryptImages);
   connect(saveButton_, &QPushButton::clicked, this, &ImageWorkspace::saveOutputs);
   connect(clearButton, &QPushButton::clicked, this, &ImageWorkspace::clearImages);
-  connect(cancelButton_, &QPushButton::clicked, this, [this] { cancelRequested_.store(true); appendLog("正在停止…"); });
+  connect(cancelButton_, &QPushButton::clicked, this, [this] {
+    if (resumeAvailable_) {
+      resumeAvailable_ = false;
+      runTask(lastEncrypt_, true);
+      if (!taskRunning_) resumeAvailable_ = true;
+    } else {
+      cancelRequested_.store(true);
+      appendLog("正在停止…");
+    }
+  });
 
   tabs_ = new QTabWidget(this);
   tabs_->setMinimumSize(360, 240);
   log_ = new QTextEdit(this);
   log_->setReadOnly(true);
-  log_->setMinimumSize(240, 90);
+  log_->setMinimumSize(240, 100);
   log_->setStyleSheet("background:white;color:#111827;border:1px solid #e2e8f0;");
 
-  auto* contentSplitter = new QSplitter(Qt::Vertical, this);
-  contentSplitter->setChildrenCollapsible(false);
-  contentSplitter->setHandleWidth(6);
-  contentSplitter->setStyleSheet("QSplitter::handle { background: #e2e8f0; }");
-  contentSplitter->addWidget(tabs_);
-  contentSplitter->addWidget(log_);
-  contentSplitter->setStretchFactor(0, 3);
-  contentSplitter->setStretchFactor(1, 1);
-  contentSplitter->setSizes({520, 150});
-  layout->addWidget(contentSplitter, 1);
+  contentSplitter_ = new QSplitter(Qt::Vertical, this);
+  contentSplitter_->setObjectName("imageContentSplitter");
+  contentSplitter_->setChildrenCollapsible(false);
+  contentSplitter_->setHandleWidth(6);
+  contentSplitter_->setStyleSheet(
+      "QSplitter::handle { background: #e2e8f0; }"
+      "QSplitter::handle:hover { background: #cbd5e1; }");
+  contentSplitter_->addWidget(tabs_);
+  contentSplitter_->addWidget(log_);
+  contentSplitter_->setStretchFactor(0, 2);
+  contentSplitter_->setStretchFactor(1, 1);
+  contentSplitter_->setSizes({360, 180});
+  workspaceSplitter_ = new QSplitter(Qt::Vertical, this);
+  workspaceSplitter_->setObjectName("imageWorkspaceSplitter");
+  workspaceSplitter_->setChildrenCollapsible(false);
+  workspaceSplitter_->setHandleWidth(6);
+  workspaceSplitter_->setStyleSheet(
+      "QSplitter::handle { background: #e2e8f0; }"
+      "QSplitter::handle:hover { background: #cbd5e1; }");
+  workspaceSplitter_->addWidget(controlsPanel);
+  workspaceSplitter_->addWidget(contentSplitter_);
+  workspaceSplitter_->setStretchFactor(0, 0);
+  workspaceSplitter_->setStretchFactor(1, 1);
+  workspaceSplitter_->setSizes({230, 400});
+  layout->addWidget(workspaceSplitter_, 1);
+  QSettings settings;
+  workspaceSplitter_->restoreState(settings.value("ImageWorkspace/WorkspaceSplitter").toByteArray());
+  contentSplitter_->restoreState(settings.value("ImageWorkspace/ContentSplitter").toByteArray());
   connect(this, &ImageWorkspace::logMessage, this, &ImageWorkspace::appendLog);
-  connect(this, &ImageWorkspace::taskFinished, this, [this] { setBusy(false); });
+  connect(this, &ImageWorkspace::taskPositionChanged, this, [this](int nextIndex) {
+    nextImageIndex_ = nextIndex;
+  });
+  connect(this, &ImageWorkspace::taskFinished, this, [this] {
+    setBusy(false);
+    resumeAvailable_ = cancelRequested_.load() && nextImageIndex_ < images_.size();
+    cancelButton_->setVisible(resumeAvailable_);
+    cancelButton_->setEnabled(resumeAvailable_);
+    cancelButton_->setText("继续任务");
+  });
   refreshPasswords();
   refreshIcons();
+}
+
+ImageWorkspace::~ImageWorkspace() {
+  QSettings settings;
+  settings.setValue("ImageWorkspace/WorkspaceSplitter", workspaceSplitter_->saveState());
+  settings.setValue("ImageWorkspace/ContentSplitter", contentSplitter_->saveState());
+  settings.sync();
 }
 
 void ImageWorkspace::refreshPasswords() {
@@ -461,7 +509,7 @@ void ImageWorkspace::importIcons(bool fromDirectory) {
     selected.removeDuplicates();
     selected.sort(Qt::CaseInsensitive);
     if (selected.isEmpty()) {
-      QMessageBox::information(this, "提示", "目录中未找到支持的图标文件。");
+      appendLog("警告：目录中未找到支持的图标文件。");
       return;
     }
     appendLog(QString("从目录扫描到 %1 个图标文件。").arg(selected.size()));
@@ -473,7 +521,7 @@ void ImageWorkspace::importIcons(bool fromDirectory) {
   iconPaths_.clear();
   const QDir iconDirectory(AppPaths::iconDirectory());
   if (!QDir().mkpath(iconDirectory.absolutePath())) {
-    QMessageBox::warning(this, "错误", "无法创建图标目录: " + iconDirectory.absolutePath());
+    appendLog("警告：无法创建图标目录: " + iconDirectory.absolutePath());
     return;
   }
   QStringList failures;
@@ -510,12 +558,8 @@ void ImageWorkspace::importIcons(bool fromDirectory) {
     appendLog(QString("已导入 %1 个图标，可通过下拉框选择预览。").arg(importedCount));
   }
   if (!failures.isEmpty()) {
-    QMessageBox warning(QMessageBox::Warning, "图标导入未完成",
-        QString("成功导入 %1 个图标，%2 个失败。").arg(importedCount).arg(failures.size()),
-        QMessageBox::Ok, this);
-    warning.setDetailedText(failures.join("\n\n"));
-    warning.setStyleSheet("QTextEdit { min-width: 480px; }");
-    warning.exec();
+    appendLog(QString("警告：图标导入未完成，成功 %1 个，失败 %2 个。\n%3")
+        .arg(importedCount).arg(failures.size()).arg(failures.join("\n")));
   }
 }
 
@@ -588,10 +632,15 @@ void ImageWorkspace::appendLog(const QString& message) {
 }
 
 void ImageWorkspace::setBusy(bool busy) {
+  taskRunning_ = busy;
   encryptButton_->setEnabled(!busy);
   decryptButton_->setEnabled(!busy);
   saveButton_->setEnabled(!busy);
+  cancelButton_->setVisible(busy);
   cancelButton_->setEnabled(busy);
+  if (busy) {
+    cancelButton_->setText("停止");
+  }
   passwordCombo_->setEnabled(!busy);
   modeCombo_->setEnabled(!busy);
 }
@@ -603,14 +652,14 @@ void ImageWorkspace::requestStop() {
   cancelRequested_.store(true);
 }
 
-void ImageWorkspace::runTask(bool encrypt) {
+void ImageWorkspace::runTask(bool encrypt, bool resume) {
   if (images_.isEmpty()) {
-    QMessageBox::warning(this, "提示", "请先选择图片。");
+    appendLog("警告：请先选择图片。");
     return;
   }
   QString password;
   try { password = selectedPassword(); }
-  catch (const std::exception& error) { QMessageBox::warning(this, "提示", error.what()); return; }
+  catch (const std::exception& error) { appendLog(QString("警告：%1").arg(error.what())); return; }
   const bool overlay = overlayCheck_->isChecked();
   const bool randomize = randomizeCheck_->isChecked();
   const int opacity = opacityEdit_->text().toInt();
@@ -620,20 +669,27 @@ void ImageWorkspace::runTask(bool encrypt) {
   const bool pixelation = pixelationCheck_->isChecked();
   const QStringList icons = iconPaths_;
   const QList<ImageTab> inputs = images_;
+  const int startIndex = resume ? qBound(0, nextImageIndex_, inputs.size()) : 0;
+  if (!resume) {
+    lastEncrypt_ = encrypt;
+    nextImageIndex_ = 0;
+  }
+  resumeAvailable_ = false;
   cancelRequested_.store(false);
   setBusy(true);
-  appendLog(encrypt ? "开始批量加密…" : "开始批量解密…");
+  appendLog(resume ? QString("继续任务：从第 %1/%2 张图片开始").arg(startIndex + 1).arg(inputs.size())
+                   : encrypt ? "开始加密…" : "开始解密…");
   struct Result {
     int index = -1;
     ImageEffects::Options options;
     QImage encrypted;
     QImage decrypted;
   };
-  QThreadPool::globalInstance()->start([this, encrypt, inputs, mode, blockSize, pixelation,
+  QThreadPool::globalInstance()->start([this, encrypt, inputs, startIndex, mode, blockSize, pixelation,
                                         overlay, randomize, opacity, iconBlock, icons, password] {
     int completed = 0;
     QList<Result> results;
-    for (int index = 0; index < inputs.size(); ++index) {
+    for (int index = startIndex; index < inputs.size(); ++index) {
       const ImageTab& tab = inputs.at(index);
       if (cancelRequested_.load()) { emit logMessage("任务已停止。"); break; }
       try {
@@ -652,13 +708,19 @@ void ImageWorkspace::runTask(bool encrypt) {
           result.encrypted = ImageEffects::applyPixelEffect(tab.source, result.options, password, true);
           if (overlay) ImageEffects::applyIconOverlay(result.encrypted, result.options, icons, password);
         } else {
-          if (tab.encrypted.isNull()) { emit logMessage("跳过(无加密状态): " + tab.path); continue; }
+          if (tab.encrypted.isNull()) {
+            emit logMessage("跳过(无加密状态): " + tab.path);
+            emit taskPositionChanged(index + 1);
+            continue;
+          }
           result.decrypted = ImageEffects::decryptPipeline(tab.encrypted, tab.options, password);
         }
         results.append(result);
         ++completed;
+        emit taskPositionChanged(index + 1);
       } catch (const std::exception& error) {
         emit logMessage(QString("失败: %1 (%2)").arg(tab.path, error.what()));
+        emit taskPositionChanged(index + 1);
       }
     }
     QMetaObject::invokeMethod(this, [this, results] {

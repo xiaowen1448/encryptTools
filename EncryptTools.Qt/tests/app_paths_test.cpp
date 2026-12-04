@@ -40,6 +40,10 @@ int main(int argc, char** argv) {
   if (!progress.open(QIODevice::WriteOnly) || progress.write("{}") != 2)
     throw std::runtime_error("task progress directory is not writable");
 
+  const QString expectedLogs = QDir(application.applicationDirPath()).filePath("log");
+  if (AppPaths::logDirectory() != expectedLogs)
+    throw std::runtime_error("log directory must be inside the program installation directory");
+
   std::cout << "application directories test passed\n";
   return 0;
 }

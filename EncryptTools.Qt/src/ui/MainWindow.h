@@ -7,6 +7,7 @@ class QEvent;
 class QCloseEvent;
 class QStackedWidget;
 class QListWidget;
+class QSplitter;
 class FileWorkspace;
 class ImageWorkspace;
 class LogWorkspace;
@@ -18,7 +19,9 @@ public:
   ~MainWindow() override;
 
 protected:
+#ifndef Q_OS_WIN
   bool eventFilter(QObject* watched, QEvent* event) override;
+#endif
   void changeEvent(QEvent* event) override;
   void closeEvent(QCloseEvent* event) override;
 
@@ -30,13 +33,17 @@ private slots:
   void promptRestoreTask();
 
 private:
+#ifndef Q_OS_WIN
   QWidget* titleBar_ = nullptr;
   QPoint dragPosition_;
+#endif
   QListWidget* navigation_;
   QStackedWidget* pages_;
+  QSplitter* mainSplitter_ = nullptr;
   FileWorkspace* fileWorkspace_;
   ImageWorkspace* imageWorkspace_;
   LogWorkspace* logWorkspace_;
+#ifndef Q_OS_WIN
   Qt::Edges resizeEdges_ = {};
   QPoint resizeStartPosition_;
   QRect resizeStartGeometry_;
@@ -46,4 +53,5 @@ private:
 
   Qt::Edges edgesAt(const QPoint& globalPosition) const;
   void updateResizeCursor(Qt::Edges edges);
+#endif
 };

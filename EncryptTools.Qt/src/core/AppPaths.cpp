@@ -26,7 +26,7 @@ QString dataDirectory() {
 
 QString passwordDirectory() { return QDir(dataDirectory()).filePath("pwd"); }
 QString iconDirectory() { return QDir(dataDirectory()).filePath("ico"); }
-QString logDirectory() { return QDir(dataDirectory()).filePath("log"); }
+QString logDirectory() { return QDir(programDirectory()).filePath("log"); }
 QString taskProgressPath() { return QDir(dataDirectory()).filePath("task-progress.json"); }
 
 void ensureDirectories() {

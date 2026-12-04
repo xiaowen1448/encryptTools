@@ -14,9 +14,9 @@ int main(int argc, char** argv) {
   qputenv("XDG_DATA_HOME", temporary.path().toUtf8());
   QCoreApplication application(argc, argv);
 
-  const QString expected = QDir(temporary.path()).filePath("encryptTools/log");
+  const QString expected = QDir(application.applicationDirPath()).filePath("log");
   if (AppPaths::logDirectory() != expected)
-    throw std::runtime_error("log directory must be inside the user data directory");
+    throw std::runtime_error("log directory must be inside the program installation directory");
 
   Logger::write("regression-log-entry");
   const QStringList files = Logger::logFiles();
