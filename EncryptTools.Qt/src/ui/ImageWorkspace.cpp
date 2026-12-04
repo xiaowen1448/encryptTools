@@ -250,33 +250,39 @@ QPixmap preview(const QImage& image) {
 ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   setAcceptDrops(true);
   auto* layout = new QVBoxLayout(this);
-  layout->setContentsMargins(14, 12, 14, 12);
+  layout->setContentsMargins(0, 8, 10, 8);
   layout->setSpacing(10);
   auto* controlsPanel = new QFrame(this);
   controlsPanel->setObjectName("controlPanel");
   controlsPanel->setStyleSheet(
-      "QFrame#controlPanel { background: #f8fafc; border: none; "
+      "QFrame#controlPanel { background: #f8fafc; border: 1px solid #e2e8f0; "
       "border-radius: 8px; }");
   auto* controlsLayout = new QVBoxLayout(controlsPanel);
-  controlsLayout->setContentsMargins(10, 10, 10, 10);
-  controlsLayout->setSpacing(10);
+  controlsLayout->setContentsMargins(8, 8, 8, 8);
+  controlsLayout->setSpacing(2);
 
-  auto* options = new QGroupBox("图片处理选项", this);
+  auto* options = new QGroupBox(this);
   auto* optionsLayout = new QVBoxLayout(options);
-  optionsLayout->setContentsMargins(12, 10, 12, 12);
-  optionsLayout->setSpacing(10);
+  optionsLayout->setContentsMargins(8, 4, 8, 4);
+  optionsLayout->setSpacing(6);
+  auto* optionsTitle = new QLabel("图片处理选项", options);
+  optionsTitle->setFixedHeight(24);
+  optionsTitle->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+  optionsTitle->setStyleSheet("font-weight:600;color:#0f172a;padding:0;margin:0;");
+  optionsLayout->addWidget(optionsTitle);
 
   auto* fileRow = new QHBoxLayout;
-  fileRow->setSpacing(10);
+  fileRow->setSpacing(6);
   auto* selectButton = new QPushButton("选择图片", options);
   auto* importIconsButton = new QPushButton("导入图标", options);
   importIconsButton->setToolTip("支持选择图标文件或递归读取图标目录（含 ICO）");
   fileRow->addWidget(selectButton);
   auto* passwordLabel = new QLabel("密码文件", options);
   passwordLabel->setMinimumWidth(48);
+  passwordLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
   fileRow->addWidget(passwordLabel);
   passwordCombo_ = new QComboBox(options);
-  passwordCombo_->setFixedWidth(160);
+  passwordCombo_->setFixedWidth(150);
   fileRow->addWidget(passwordCombo_, 1);
   fileRow->addStretch();
   optionsLayout->addLayout(fileRow);
@@ -292,22 +298,24 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   });
 
   auto* effectRow = new QHBoxLayout;
-  effectRow->setSpacing(10);
+  effectRow->setSpacing(6);
   pixelationCheck_ = new QCheckBox("像素化", options);
   effectRow->addWidget(pixelationCheck_);
   auto* modeLabel = new QLabel("模式", options);
   modeLabel->setMinimumWidth(30);
+  modeLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
   effectRow->addWidget(modeLabel);
   modeCombo_ = new QComboBox(options);
-  modeCombo_->setFixedWidth(160);
+  modeCombo_->setFixedWidth(150);
   modeCombo_->addItems({"不可逆马赛克", "密钥置乱", "像素 XOR", "分块置乱", "Arnold 猫变换"});
   modeCombo_->setCurrentIndex(1);
   effectRow->addWidget(modeCombo_);
   auto* blockLabel = new QLabel("块大小", options);
   blockLabel->setMinimumWidth(42);
+  blockLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
   effectRow->addWidget(blockLabel);
   blockCombo_ = new QComboBox(options);
-  blockCombo_->setFixedWidth(160);
+  blockCombo_->setFixedWidth(150);
   for (int size : {4, 8, 16, 24, 32, 48, 64}) blockCombo_->addItem(QString("%1×%1").arg(size));
   blockCombo_->setCurrentText("16×16");
   effectRow->addWidget(blockCombo_);
@@ -315,14 +323,30 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   optionsLayout->addLayout(effectRow);
 
   auto* overlayRow = new QHBoxLayout;
-  overlayRow->setSpacing(12);
+  overlayRow->setSpacing(8);
   overlayCheck_ = new QCheckBox("图标覆盖", options);
   overlayCheck_->setChecked(true);
   randomizeCheck_ = new QCheckBox("图标乱序化", options);
   overlayRow->addWidget(overlayCheck_);
+  overlayRow->addWidget(importIconsButton);
   overlayRow->addWidget(randomizeCheck_);
   overlayRow->addSpacing(6);
-  overlayRow->addWidget(importIconsButton);
+  auto* opacityLabel = new QLabel("透明度", options);
+  opacityLabel->setMinimumWidth(42);
+  opacityLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+  overlayRow->addWidget(opacityLabel);
+  opacityEdit_ = new QLineEdit("80", options);
+  opacityEdit_->setMaximumWidth(50);
+  overlayRow->addWidget(opacityEdit_);
+  auto* iconBlockLabel = new QLabel("图标块", options);
+  iconBlockLabel->setMinimumWidth(42);
+  iconBlockLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+  overlayRow->addWidget(iconBlockLabel);
+  iconBlockCombo_ = new QComboBox(options);
+  iconBlockCombo_->setFixedWidth(150);
+  for (int size : {8, 16, 24, 32, 48, 64, 96, 128}) iconBlockCombo_->addItem(QString("%1×%1").arg(size));
+  iconBlockCombo_->setCurrentText("32×32");
+  overlayRow->addWidget(iconBlockCombo_);
   iconPreviewCombo_ = new IconPreviewComboBox(options);
   iconPreviewCombo_->setFixedSize(importIconsButton->sizeHint());
   iconPreviewCombo_->setToolTip("图标预览");
@@ -356,27 +380,13 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
       iconPreviewCombo_->hidePopup();
     }
   });
-  overlayRow->addWidget(iconPreviewCombo_, 1);
-  auto* opacityLabel = new QLabel("透明度", options);
-  opacityLabel->setMinimumWidth(42);
-  overlayRow->addWidget(opacityLabel);
-  opacityEdit_ = new QLineEdit("80", options);
-  opacityEdit_->setMaximumWidth(50);
-  overlayRow->addWidget(opacityEdit_);
-  auto* iconBlockLabel = new QLabel("图标块", options);
-  iconBlockLabel->setMinimumWidth(42);
-  overlayRow->addWidget(iconBlockLabel);
-  iconBlockCombo_ = new QComboBox(options);
-  iconBlockCombo_->setFixedWidth(160);
-  for (int size : {8, 16, 24, 32, 48, 64, 96, 128}) iconBlockCombo_->addItem(QString("%1×%1").arg(size));
-  iconBlockCombo_->setCurrentText("32×32");
-  overlayRow->addWidget(iconBlockCombo_);
+  overlayRow->insertWidget(2, iconPreviewCombo_, 1);
   overlayRow->addStretch();
   optionsLayout->addLayout(overlayRow);
   controlsLayout->addWidget(options);
 
   auto* actions = new QHBoxLayout;
-  actions->setSpacing(8);
+  actions->setSpacing(6);
   encryptButton_ = new QPushButton("开始加密", this);
   decryptButton_ = new QPushButton("开始解密", this);
   saveButton_ = new QPushButton("保存输出", this);
@@ -389,7 +399,7 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   actions->addWidget(clearButton);
   actions->addWidget(cancelButton_);
   actions->addStretch();
-  controlsLayout->addLayout(actions);
+  optionsLayout->addLayout(actions);
   connect(encryptButton_, &QPushButton::clicked, this, &ImageWorkspace::encryptImages);
   connect(decryptButton_, &QPushButton::clicked, this, &ImageWorkspace::decryptImages);
   connect(saveButton_, &QPushButton::clicked, this, &ImageWorkspace::saveOutputs);
@@ -409,21 +419,21 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   tabs_->setMinimumSize(360, 240);
   log_ = new QTextEdit(this);
   log_->setReadOnly(true);
-  log_->setMinimumSize(240, 100);
+  log_->setMinimumSize(240, 80);
   log_->setStyleSheet("background:white;color:#111827;border:1px solid #e2e8f0;");
 
   contentSplitter_ = new QSplitter(Qt::Vertical, this);
   contentSplitter_->setObjectName("imageContentSplitter");
   contentSplitter_->setChildrenCollapsible(false);
-  contentSplitter_->setHandleWidth(6);
+  contentSplitter_->setHandleWidth(0);
   contentSplitter_->setStyleSheet(
       "QSplitter::handle { background: #e2e8f0; }"
       "QSplitter::handle:hover { background: #cbd5e1; }");
   contentSplitter_->addWidget(tabs_);
   contentSplitter_->addWidget(log_);
-  contentSplitter_->setStretchFactor(0, 2);
+  contentSplitter_->setStretchFactor(0, 3);
   contentSplitter_->setStretchFactor(1, 1);
-  contentSplitter_->setSizes({360, 180});
+  contentSplitter_->setSizes({420, 120});
   workspaceSplitter_ = new QSplitter(Qt::Vertical, this);
   workspaceSplitter_->setObjectName("imageWorkspaceSplitter");
   workspaceSplitter_->setChildrenCollapsible(false);
@@ -435,11 +445,11 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   workspaceSplitter_->addWidget(contentSplitter_);
   workspaceSplitter_->setStretchFactor(0, 0);
   workspaceSplitter_->setStretchFactor(1, 1);
-  workspaceSplitter_->setSizes({230, 400});
+  workspaceSplitter_->setSizes({qMax(160, controlsPanel->sizeHint().height()), 400});
   layout->addWidget(workspaceSplitter_, 1);
   QSettings settings;
-  workspaceSplitter_->restoreState(settings.value("ImageWorkspace/WorkspaceSplitter").toByteArray());
-  contentSplitter_->restoreState(settings.value("ImageWorkspace/ContentSplitter").toByteArray());
+  workspaceSplitter_->restoreState(settings.value("ImageWorkspace/WorkspaceSplitterV3").toByteArray());
+  contentSplitter_->restoreState(settings.value("ImageWorkspace/ContentSplitterV2").toByteArray());
   connect(this, &ImageWorkspace::logMessage, this, &ImageWorkspace::appendLog);
   connect(this, &ImageWorkspace::taskPositionChanged, this, [this](int nextIndex) {
     nextImageIndex_ = nextIndex;
@@ -457,8 +467,8 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
 
 ImageWorkspace::~ImageWorkspace() {
   QSettings settings;
-  settings.setValue("ImageWorkspace/WorkspaceSplitter", workspaceSplitter_->saveState());
-  settings.setValue("ImageWorkspace/ContentSplitter", contentSplitter_->saveState());
+  settings.setValue("ImageWorkspace/WorkspaceSplitterV3", workspaceSplitter_->saveState());
+  settings.setValue("ImageWorkspace/ContentSplitterV2", contentSplitter_->saveState());
   settings.sync();
 }
 
@@ -629,6 +639,7 @@ QString ImageWorkspace::selectedPassword() const {
 void ImageWorkspace::appendLog(const QString& message) {
   log_->append(message);
   Logger::write(message);
+  Logger::writeInternal("[UI] " + message);
 }
 
 void ImageWorkspace::setBusy(bool busy) {

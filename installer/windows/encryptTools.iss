@@ -34,6 +34,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Code]
 procedure InitializeWizard();
 begin
+  WizardForm.Width := Round(WizardForm.Width * 2 / 3);
+  WizardForm.Height := Round(WizardForm.Height * 2 / 3);
   WizardForm.Position := poScreenCenter;
 end;
 

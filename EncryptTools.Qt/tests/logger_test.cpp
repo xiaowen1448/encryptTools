@@ -3,6 +3,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
 #include <QTemporaryDir>
 
 #include <iostream>
@@ -24,6 +25,14 @@ int main(int argc, char** argv) {
   const QString content = Logger::readFile(AppPaths::logDirectory() + "/" + files.first());
   if (!content.contains("regression-log-entry"))
     throw std::runtime_error("log file content cannot be read");
+
+  Logger::writeInternal("regression-internal-entry");
+  const QString internalPath = AppPaths::logDirectory() + "/internal-" +
+      QDate::currentDate().toString("yyyyMMdd") + ".log";
+  if (!Logger::readFile(internalPath).contains("regression-internal-entry"))
+    throw std::runtime_error("internal log file content cannot be read");
+  if (!Logger::logFiles(true).contains(QFileInfo(internalPath).fileName()))
+    throw std::runtime_error("internal log file is not listed");
 
   std::cout << "log directory test passed\n";
   return 0;

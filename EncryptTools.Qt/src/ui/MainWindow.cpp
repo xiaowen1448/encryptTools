@@ -12,6 +12,7 @@
 #include <QCloseEvent>
 #include <QColor>
 #include <QDesktopServices>
+#include <QDialog>
 #include <QEvent>
 #include <QFile>
 #include <QFileInfo>
@@ -63,7 +64,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   if (settings.value("MainWindow/Maximized", false).toBool()) showMaximized();
   setStyleSheet(
     "QWidget { color: #1e293b; }"
-    "QSplitter::handle:horizontal { background: #e2e8f0; width: 6px; }"
+    "QSplitter::handle:horizontal { background: #e2e8f0; width: 0px; }"
     "QSplitter::handle:hover { background: #cbd5e1; }"
     "QToolTip { color: #f8fafc; background-color: #1e293b; border: 1px solid #334155; "
     "border-radius: 6px; padding: 6px 9px; }"
@@ -82,7 +83,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     "QComboBox QAbstractItemView::item { border-radius: 7px; padding: 7px 9px; min-height: 18px; }"
     "QComboBox QAbstractItemView::item:hover { background: #f1f5f9; }"
     "QComboBox QAbstractItemView::item:selected { background: #eaf2ff; color: #1d4ed8; }"
-    "QGroupBox { margin-top: 10px; padding: 10px; border: none; border-radius: 8px; font-weight: 600; }"
+    "QGroupBox { margin-top: 4px; padding: 4px; border: none; border-radius: 8px; font-weight: 600; }"
     "QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 0; padding: 0; color: #334155; }"
     "QCheckBox { spacing: 8px; }"
     "QCheckBox::indicator { width: 20px; height: 20px; }"
@@ -214,16 +215,19 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   mainSplitter_ = new QSplitter(Qt::Horizontal, this);
   mainSplitter_->setObjectName("mainSplitter");
   mainSplitter_->setChildrenCollapsible(false);
-  mainSplitter_->setHandleWidth(6);
+  mainSplitter_->setHandleWidth(0);
   centralLayout->addWidget(mainSplitter_, 1);
 
   auto* sidebar = new QWidget(mainSplitter_);
+  sidebar->setObjectName("sidebar");
   sidebar->setMinimumWidth(150);
+  sidebar->setStyleSheet(
+      "QWidget#sidebar { background: #ffffff; border: 1px solid #e2e8f0; }");
   QFont sidebarFont = sidebar->font();
   sidebarFont.setPointSize(sidebarFont.pointSize() + 1);
   sidebar->setFont(sidebarFont);
   auto* sidebarLayout = new QVBoxLayout(sidebar);
-  sidebarLayout->setContentsMargins(10, 10, 10, 10);
+  sidebarLayout->setContentsMargins(10, 8, 0, 8);
   sidebarLayout->setSpacing(0);
 
   navigation_ = new QListWidget(sidebar);
@@ -233,7 +237,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   navigation_->setCursor(Qt::PointingHandCursor);
   navigation_->viewport()->setCursor(Qt::PointingHandCursor);
   navigation_->setStyleSheet(
-    "QListWidget { background: #ffffff; border-right: 1px solid #e2e8f0; padding: 6px; outline: 0; }"
+    "QListWidget { background: #ffffff; border: none; padding: 6px 0 6px 6px; outline: 0; }"
     "QListWidget::item { min-height: 34px; padding: 8px 10px; border-radius: 8px; color: #374151; }"
     "QListWidget::item:hover { background: #f1f1f1; color: #111827; }"
     "QListWidget::item:selected { background: #e5e5e5; color: #111827; font-weight: 600; }");
@@ -250,7 +254,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
   auto* sidebarFooter = new QFrame(sidebar);
   sidebarFooter->setStyleSheet(
-    "QFrame { border-top: 1px solid #e2e8f0; background: transparent; }"
+    "QFrame { border: none; background: transparent; }"
     "QToolButton { text-align: left; padding: 8px 10px; border: 0; border-radius: 6px; color: #475569; background: transparent; }"
     "QToolButton:hover { background: #f1f1f1; color: #111827; }");
   auto* footerLayout = new QVBoxLayout(sidebarFooter);
@@ -291,9 +295,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   mainSplitter_->setStretchFactor(0, 0);
   mainSplitter_->setStretchFactor(1, 1);
   mainSplitter_->setSizes({180, 520});
-  mainSplitter_->restoreState(settings.value("MainWindow/MainSplitter").toByteArray());
+  mainSplitter_->restoreState(settings.value("MainWindow/MainSplitterV2").toByteArray());
   setCentralWidget(central);
-  statusBar()->setStyleSheet("QStatusBar { background: #f8fafc; color: #64748b; border-top: 1px solid #e2e8f0; }");
+  statusBar()->setStyleSheet(
+      "QStatusBar { background: #f8fafc; color: #64748b; border-top: 1px solid #e2e8f0; }");
   statusBar()->showMessage("就绪");
   statusBar()->addPermanentWidget(new QSizeGrip(statusBar()), 0);
 
@@ -311,7 +316,40 @@ MainWindow::~MainWindow() {
 void MainWindow::closeEvent(QCloseEvent* event) {
   const bool taskActive = fileWorkspace_->hasActiveTask();
   if (taskActive || fileWorkspace_->hasPreviewFiles()) {
-    fileWorkspace_->postLog("警告：检测到未完成的任务或文件列表，正在保存进度并退出。");
+    QDialog dialog(this);
+    dialog.setWindowTitle("关闭程序");
+    dialog.setModal(true);
+    auto* dialogLayout = new QVBoxLayout(&dialog);
+    dialogLayout->setContentsMargins(20, 16, 20, 16);
+    dialogLayout->setSpacing(14);
+    auto* message = new QLabel(taskActive
+        ? "当前任务尚未完成，是否保存进度后退出？"
+        : "当前文件列表尚未清空，是否保存进度后退出？", &dialog);
+    message->setWordWrap(true);
+    dialogLayout->addWidget(message);
+    auto* buttons = new QHBoxLayout;
+    buttons->setSpacing(8);
+    auto* saveButton = new QPushButton("保存进度并退出", &dialog);
+    auto* discardButton = new QPushButton("不保存并退出", &dialog);
+    auto* cancelButton = new QPushButton("取消", &dialog);
+    buttons->addWidget(saveButton);
+    buttons->addWidget(discardButton);
+    buttons->addWidget(cancelButton);
+    dialogLayout->addLayout(buttons);
+    int choice = 0;
+    connect(saveButton, &QPushButton::clicked, &dialog, [&] {
+      choice = 1;
+      dialog.accept();
+    });
+    connect(discardButton, &QPushButton::clicked, &dialog, [&] {
+      choice = 2;
+      dialog.accept();
+    });
+    connect(cancelButton, &QPushButton::clicked, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted || choice == 0) {
+      event->ignore();
+      return;
+    }
 
     if (taskActive) {
       fileWorkspace_->requestStop();
@@ -323,17 +361,21 @@ void MainWindow::closeEvent(QCloseEvent* event) {
       }
       QCoreApplication::processEvents();
     }
-    if (!fileWorkspace_->saveTaskProgress(AppPaths::taskProgressPath())) {
-      fileWorkspace_->postLog("警告：任务进度保存失败，未退出程序。");
-      event->ignore();
-      return;
+    if (choice == 1) {
+      if (!fileWorkspace_->saveTaskProgress(AppPaths::taskProgressPath())) {
+        fileWorkspace_->postLog("警告：任务进度保存失败，未退出程序。");
+        event->ignore();
+        return;
+      }
+    } else {
+      QFile::remove(AppPaths::taskProgressPath());
     }
   }
 
   QSettings settings;
   settings.setValue("MainWindow/Geometry", saveGeometry());
   settings.setValue("MainWindow/Maximized", isMaximized());
-  settings.setValue("MainWindow/MainSplitter", mainSplitter_->saveState());
+  settings.setValue("MainWindow/MainSplitterV2", mainSplitter_->saveState());
   settings.sync();
   fileWorkspace_->saveSettings();
   Logger::writeInternal("Application closing");
@@ -348,9 +390,40 @@ void MainWindow::promptRestoreTask() {
   const QString progressPath = AppPaths::taskProgressPath();
   if (!QFileInfo::exists(progressPath)) return;
 
-  fileWorkspace_->postLog("检测到上次未完成的文件任务，正在自动加载保存的进度。");
-  if (!fileWorkspace_->loadTaskProgress(progressPath)) {
-    fileWorkspace_->postLog("警告：任务进度文件损坏或无法读取，已创建新的工作区。");
+  QDialog dialog(this);
+  dialog.setWindowTitle("发现上次任务进度");
+  dialog.setModal(true);
+  auto* dialogLayout = new QVBoxLayout(&dialog);
+  dialogLayout->setContentsMargins(20, 16, 20, 16);
+  dialogLayout->setSpacing(14);
+  auto* message = new QLabel("检测到上次未完成的文件任务，是否加载保存的进度？", &dialog);
+  message->setWordWrap(true);
+  dialogLayout->addWidget(message);
+  auto* buttons = new QHBoxLayout;
+  buttons->setSpacing(8);
+  auto* loadButton = new QPushButton("加载上次进度", &dialog);
+  auto* skipButton = new QPushButton("不加载", &dialog);
+  buttons->addWidget(loadButton);
+  buttons->addWidget(skipButton);
+  dialogLayout->addLayout(buttons);
+  int choice = 0;
+  connect(loadButton, &QPushButton::clicked, &dialog, [&] {
+    choice = 1;
+    dialog.accept();
+  });
+  connect(skipButton, &QPushButton::clicked, &dialog, [&] {
+    choice = 2;
+    dialog.accept();
+  });
+  if (dialog.exec() != QDialog::Accepted || choice == 0) choice = 2;
+  if (choice == 1) {
+    fileWorkspace_->postLog("正在加载上次保存的任务进度。");
+    if (!fileWorkspace_->loadTaskProgress(progressPath)) {
+      fileWorkspace_->postLog("警告：任务进度文件损坏或无法读取，已创建新的工作区。");
+      QFile::remove(progressPath);
+    }
+  } else {
+    fileWorkspace_->postLog("已选择不加载上次任务进度。");
     QFile::remove(progressPath);
   }
 }

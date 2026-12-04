@@ -21,6 +21,7 @@ void write(const QString& message) {
   if (!file.open(QIODevice::Append | QIODevice::Text)) return;
   const QByteArray line = "[" + QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss.zzz").toUtf8() + "] " + message.toUtf8() + "\n";
   file.write(line);
+  file.flush();
 }
 
 void writeInternal(const QString& message) {
@@ -31,10 +32,10 @@ void writeInternal(const QString& message) {
   if (!file.open(QIODevice::Append | QIODevice::Text)) return;
   const QString line = "[" + QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss.zzz") + "] " + message + "\n";
   file.write(line.toUtf8());
+  file.flush();
 }
 
 void qtMessageHandler(QtMsgType type, const QMessageLogContext& context, const QString& message) {
-  Q_UNUSED(context);
   QString prefix;
   switch (type) {
     case QtDebugMsg: prefix = "DEBUG"; break;
@@ -43,12 +44,19 @@ void qtMessageHandler(QtMsgType type, const QMessageLogContext& context, const Q
     case QtCriticalMsg: prefix = "CRITICAL"; break;
     case QtFatalMsg: prefix = "FATAL"; break;
   }
-  writeInternal(QString("[%1] %2").arg(prefix, message));
+  QString location;
+  if (context.file) {
+    location = QString(" (%1:%2)").arg(context.file).arg(context.line);
+    if (context.function) location += QString(" [%1]").arg(context.function);
+  }
+  writeInternal(QString("[%1] %2%3").arg(prefix, message, location));
 }
 
-QStringList logFiles() {
+QStringList logFiles(bool includeInternal) {
   QDir directory(AppPaths::logDirectory());
-  return directory.entryList({"encryptTools-*.log"}, QDir::Files, QDir::Name | QDir::Reversed);
+  QStringList filters{"encryptTools-*.log"};
+  if (includeInternal) filters.append("internal-*.log");
+  return directory.entryList(filters, QDir::Files, QDir::Name | QDir::Reversed);
 }
 
 QString readFile(const QString& path) {

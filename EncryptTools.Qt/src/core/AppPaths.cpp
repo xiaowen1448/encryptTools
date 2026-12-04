@@ -24,8 +24,8 @@ QString dataDirectory() {
   return QDir::cleanPath(base + "/encryptTools");
 }
 
-QString passwordDirectory() { return QDir(dataDirectory()).filePath("pwd"); }
-QString iconDirectory() { return QDir(dataDirectory()).filePath("ico"); }
+QString passwordDirectory() { return QDir(programDirectory()).filePath("pwd"); }
+QString iconDirectory() { return QDir(programDirectory()).filePath("ico"); }
 QString logDirectory() { return QDir(programDirectory()).filePath("log"); }
 QString taskProgressPath() { return QDir(dataDirectory()).filePath("task-progress.json"); }
 

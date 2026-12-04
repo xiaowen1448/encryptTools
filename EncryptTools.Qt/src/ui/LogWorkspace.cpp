@@ -16,7 +16,7 @@
 
 LogWorkspace::LogWorkspace(QWidget* parent) : QWidget(parent) {
   auto* layout = new QVBoxLayout(this);
-  layout->setContentsMargins(12, 12, 12, 12);
+  layout->setContentsMargins(0, 8, 10, 8);
   auto* controls = new QHBoxLayout;
   files_ = new QComboBox(this);
   files_->setMinimumWidth(220);
@@ -44,8 +44,15 @@ LogWorkspace::LogWorkspace(QWidget* parent) : QWidget(parent) {
 void LogWorkspace::refresh() {
   const QString current = files_->currentData().toString();
   files_->clear();
-  const QStringList names = Logger::logFiles();
-  for (const QString& name : names) files_->addItem(name, name);
+  const QStringList names = Logger::logFiles(true);
+  for (const QString& name : names) {
+    const QString label = name.startsWith("internal-")
+        ? "程序内部日志 · " + name
+        : "运行日志 · " + name;
+    files_->addItem(label, name);
+    files_->setItemData(files_->count() - 1, AppPaths::logDirectory() + "/" + name,
+                        Qt::ToolTipRole);
+  }
   if (!current.isEmpty()) {
     const int index = files_->findData(current);
     if (index >= 0) files_->setCurrentIndex(index);

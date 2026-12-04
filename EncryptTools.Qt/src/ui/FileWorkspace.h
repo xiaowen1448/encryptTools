@@ -76,6 +76,7 @@ private slots:
   void previousPage();
   void nextPage();
   void changePageSize(int index);
+  void sortByColumn(int column);
 
 private:
   void runTask(bool encrypt, bool resume = false, bool allowEncrypted = false);
@@ -137,6 +138,8 @@ private:
   QHash<int, QString> fileActiveOutputs_;
   int currentPage_ = 0;
   int pageSize_ = 100;
+  int sortColumn_ = -1;
+  Qt::SortOrder sortOrder_ = Qt::AscendingOrder;
   bool scanning_ = false;
   QStringList taskFiles_;
   QVector<qint64> taskFileSizes_;
