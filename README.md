@@ -1,3 +1,4 @@
+<img width="1645" height="1016" alt="密码文件" src="https://github.com/user-attachments/assets/75578313-c83b-40fa-a9fc-7b9f49e815ac" /><img width="1650" height="1044" alt="加密文件头信息" src="https://github.com/user-attachments/assets/91b38121-1d0d-4626-af22-e418c73e1f65" /><img width="1834" height="1080" alt="ScreenShot_2026-12-06_170215_172" src="https://github.com/user-attachments/assets/7014f8f4-c2cc-4eee-b4aa-388d8ea582e5" /><img width="1834" height="1080" alt="文件工作区折叠按钮区" src="https://github.com/user-attachments/assets/99818056-9e05-475d-95cc-0d023befafdc" />
 # encryptTools
 
 跨平台文件加密与图片处理工作台，使用 `C++20 + Qt 6 + OpenSSL 3` 开发，支持 Windows、Ubuntu/Linux 和 macOS。
@@ -751,11 +752,22 @@ set QT_ROOT_DIR=C:\Qt\6.8.2\msvc2022_64
 
 ### 文件工作区
 
-![文件工作区](docs/images/file-workspace.png)
+<img width="1834" height="1080" alt="ScreenShot_2026-12-06_170137_178" src="https://github.com/user-attachments/assets/567e2717-d0cb-489e-8fb8-d72cfa134ded" />
+
+<img width="1650" height="1044" alt="加密文件头信息" src="https://github.com/user-attachments/assets/4c076b18-227d-4b4d-bfea-0c63ff3bcbc4" />
+<img width="1834" height="1080" alt="ScreenShot_2026-12-06_170232_293" src="https://github.com/user-attachments/assets/21cc9fb9-2594-4456-bf46-34d2aa8921a6" />
+<img width="1834" height="1080" alt="ScreenShot_2026-12-06_170215_172" src="https://github.com/user-attachments/assets/f0e1600c-d5ce-4451-8c43-5d433fe1560e" />
+<img width="1645" height="1016" alt="密码文件" src="https://github.com/user-attachments/assets/64a0ed28-e518-4697-ac58-02bd7dc7b1ca" />
+<img width="1834" height="1080" alt="文件工作区折叠按钮区" src="https://github.com/user-attachments/assets/1f417038-2e48-471a-9736-b10ec6199369" />
+
 
 ### 图片工作区
+<img width="1834" height="1080" alt="图片加密无序化" src="https://github.com/user-attachments/assets/d52d2c33-8793-4483-ace7-5e48cebe3955" />
+<img width="1650" height="1025" alt="图片加密1" src="https://github.com/user-attachments/assets/fbf87ce5-9824-4683-855f-7d7b005c0d92" />
+<img width="1834" height="1080" alt="图片解密" src="https://github.com/user-attachments/assets/8ed68677-55b8-4b14-8e45-97e09eb3ba83" />
 
-![图片工作区](docs/images/image-workspace.png)
+
+
 
 ## 17. 项目信息
 
