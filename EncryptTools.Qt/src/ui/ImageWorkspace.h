@@ -14,6 +14,8 @@ class QPushButton;
 class QTabWidget;
 class QTextEdit;
 class QLabel;
+class QProgressBar;
+class QFrame;
 class QSplitter;
 class QToolButton;
 class ZoomableImageView;
@@ -24,6 +26,9 @@ signals:
   void logMessage(const QString& message);
   void taskFinished();
   void taskPositionChanged(int nextIndex);
+  void imageProgressChanged(int index, int percent);
+  void saveProgressChanged(int completed, int total, const QString& currentPath);
+  void saveFinished(int completed, int total);
 
 public:
   explicit ImageWorkspace(QWidget* parent = nullptr);
@@ -34,6 +39,8 @@ public:
 protected:
   bool eventFilter(QObject* watched, QEvent* event) override;
   void dragEnterEvent(QDragEnterEvent* event) override;
+  void dragMoveEvent(QDragMoveEvent* event) override;
+  void dragLeaveEvent(QDragLeaveEvent* event) override;
   void dropEvent(QDropEvent* event) override;
 
 private slots:
@@ -41,7 +48,9 @@ private slots:
   void encryptImages();
   void decryptImages();
   void saveOutputs();
-  void saveImageAs(const QImage& image, const QString& suggestedName);
+  void pastePaths();
+  void saveImageAs(const QImage& image, const QString& suggestedName,
+                   const ImageEffects::Options* options = nullptr);
   void clearImages();
 
 private:
@@ -56,6 +65,8 @@ private:
   };
 
   void addImage(const QString& path);
+  void applyPaths(const QStringList& paths);
+  void zoomCurrentAtCursor(qreal factor);
   void refreshPreview(ImageTab& tab);
   void refreshIcons();
   void updateIconSelectionState();
@@ -64,6 +75,9 @@ private:
   void setBusy(bool busy);
   void setControlsCollapsed(bool collapsed);
   void runTask(bool encrypt, bool resume = false);
+  void beginProgress(const QString& title, int total);
+  void updateProgress(int completed, int total, const QString& detail);
+  void finishProgress(const QString& message);
 
   QComboBox* passwordCombo_;
   QComboBox* modeCombo_;
@@ -81,6 +95,10 @@ private:
   QPushButton* cancelButton_;
   QTabWidget* tabs_;
   QTextEdit* log_;
+  QFrame* progressPanel_ = nullptr;
+  QLabel* taskStateLabel_ = nullptr;
+  QProgressBar* totalProgress_ = nullptr;
+  QLabel* totalProgressLabel_ = nullptr;
   QWidget* controlsPanel_ = nullptr;
   QToolButton* collapseButton_ = nullptr;
   QList<int> expandedSplitterSizes_;
@@ -92,6 +110,8 @@ private:
   std::atomic_bool cancelRequested_{false};
   bool resumeAvailable_ = false;
   bool taskRunning_ = false;
+  bool savingOutputs_ = false;
+  int progressTotal_ = 0;
   bool lastEncrypt_ = false;
   int nextImageIndex_ = 0;
 };

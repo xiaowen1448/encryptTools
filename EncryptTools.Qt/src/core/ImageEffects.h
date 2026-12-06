@@ -2,11 +2,15 @@
 
 #include <QImage>
 #include <QJsonObject>
+#include <optional>
 #include <QString>
 #include <QStringList>
 
+#include <functional>
+
 namespace ImageEffects {
 enum class Mode { Mosaic = 0, Permutation = 1, XorStream = 2, BlockShuffle = 3, ArnoldCat = 4 };
+using ProgressCallback = std::function<void(int)>;
 
 struct Options {
   int version = 1;
@@ -22,6 +26,7 @@ struct Options {
   QByteArray iconOverlayBlocksEncrypted;
   int iconOverlayBlockSize = 0;
   bool iconRandomize = false;
+  bool iconOverlayStoresSource = false;
   int pixelXorVersion = 2;
 
   QJsonObject toJson() const;
@@ -30,7 +35,15 @@ struct Options {
 
 QImage loadImage(const QString& path);
 bool savePng(const QImage& image, const QString& path);
-QImage applyPixelEffect(const QImage& source, const Options& options, const QString& password, bool encrypt);
-void applyIconOverlay(QImage& target, Options& options, const QStringList& iconPaths, const QString& password);
-QImage decryptPipeline(const QImage& encryptedImage, const Options& options, const QString& password);
+bool savePng(const QImage& image, const QString& path, const Options& options);
+std::optional<Options> readEmbeddedOptions(const QString& path);
+QImage applyPixelEffect(const QImage& source, const Options& options, const QString& password, bool encrypt,
+                        const ProgressCallback& progress = {});
+void applyIconOverlay(QImage& target, Options& options, const QStringList& iconPaths, const QString& password,
+                      const ProgressCallback& progress = {});
+void applyIconOverlay(QImage& target, Options& options, const QStringList& iconPaths,
+                      const QString& password, const QImage& originalSource,
+                      const ProgressCallback& progress = {});
+QImage decryptPipeline(const QImage& encryptedImage, const Options& options, const QString& password,
+                       const ProgressCallback& progress = {});
 }

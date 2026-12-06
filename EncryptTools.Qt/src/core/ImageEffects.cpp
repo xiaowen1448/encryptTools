@@ -5,9 +5,15 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QFile>
+#include <QSaveFile>
+#include <QTemporaryFile>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <QImageReader>
+#include <QImageWriter>
+#include <QVarLengthArray>
 #include <QTransform>
+#include <QtEndian>
 
 #include <algorithm>
 #include <cmath>
@@ -18,7 +24,21 @@
 
 namespace ImageEffects {
 namespace {
+constexpr const char* MetadataTextKey = "encrypttools.encmeta";
+
 void fail(const QString& message) { throw std::runtime_error(message.toUtf8().constData()); }
+
+void reportProgress(const ProgressCallback& progress, int percent) {
+  if (progress) progress(qBound(0, percent, 100));
+}
+
+void reportLoopProgress(const ProgressCallback& progress, qint64 done, qint64 total,
+                        int startPercent, int endPercent) {
+  if (!progress || total <= 0) return;
+  const int percent = startPercent +
+      static_cast<int>((endPercent - startPercent) * qBound<qint64>(0, done, total) / total);
+  reportProgress(progress, percent);
+}
 
 QByteArray decodeSalt(const QByteArray& saltBase64) {
   QByteArray salt = QByteArray::fromBase64(saltBase64);
@@ -97,9 +117,11 @@ void copyFromBgra(const QByteArray& buffer, QImage& image) {
     std::memcpy(image.scanLine(y), buffer.constData() + y * stride, static_cast<size_t>(image.width() * 4));
 }
 
-QImage mosaic(QImage image, int block) {
+QImage mosaic(QImage image, int block, const ProgressCallback& progress) {
   if (block < 1) block = 1;
-  for (int y = 0; y < image.height(); y += block) {
+  const int rows = (image.height() + block - 1) / block;
+  int row = 0;
+  for (int y = 0; y < image.height(); y += block, ++row) {
     for (int x = 0; x < image.width(); x += block) {
       quint64 r = 0, g = 0, b = 0, n = 0;
       for (int dy = 0; dy < block && y + dy < image.height(); ++dy)
@@ -113,11 +135,12 @@ QImage mosaic(QImage image, int block) {
         for (int dx = 0; dx < block && x + dx < image.width(); ++dx)
           image.setPixelColor(x + dx, y + dy, avg);
     }
+    reportLoopProgress(progress, row + 1, rows, 0, 100);
   }
   return image;
 }
 
-QImage permutePixels(QImage image, qint32 seed, bool encrypt) {
+QImage permutePixels(QImage image, qint32 seed, bool encrypt, const ProgressCallback& progress) {
   const int w = image.width(), h = image.height();
   QByteArray input, output;
   copyToBgra(image, input);
@@ -126,33 +149,43 @@ QImage permutePixels(QImage image, qint32 seed, bool encrypt) {
   std::vector<int> perm(static_cast<size_t>(w * h));
   for (size_t i = 0; i < perm.size(); ++i) perm[i] = static_cast<int>(i);
   LegacyRandom random(seed);
-  for (int i = static_cast<int>(perm.size()) - 1; i > 0; --i) {
+  const int shuffleTotal = static_cast<int>(perm.size());
+  const int shuffleStep = std::max(1, shuffleTotal / 100);
+  int shuffleCounter = 0;
+  for (int i = shuffleTotal - 1; i > 0; --i) {
     int j = random.next(i + 1);
     std::swap(perm[static_cast<size_t>(i)], perm[static_cast<size_t>(j)]);
+    if (++shuffleCounter >= shuffleStep) {
+      shuffleCounter = 0;
+      reportLoopProgress(progress, shuffleTotal - i, shuffleTotal, 0, 45);
+    }
   }
   if (!encrypt) {
     std::vector<int> inverse(perm.size());
     for (size_t i = 0; i < perm.size(); ++i) inverse[static_cast<size_t>(perm[i])] = static_cast<int>(i);
     perm.swap(inverse);
   }
-  for (int y = 0; y < h; ++y)
+  for (int y = 0; y < h; ++y) {
     for (int x = 0; x < w; ++x) {
       int source = perm[static_cast<size_t>(y * w + x)];
       std::memcpy(output.data() + y * stride + x * 4,
                   input.constData() + (source / w) * stride + (source % w) * 4, 4);
     }
+    reportLoopProgress(progress, y + 1, h, 45, 100);
+  }
   copyFromBgra(output, image);
+  reportProgress(progress, 100);
   return image;
 }
 
-QImage xorPixels(QImage image, const QByteArray& key, int version) {
+QImage xorPixels(QImage image, const QByteArray& key, int version, const ProgressCallback& progress) {
   QByteArray buffer;
   copyToBgra(image, buffer);
   quint64 counter = 0;
   if (version >= 2) {
     QByteArray block;
     int position = 0;
-    for (int y = 0; y < image.height(); ++y)
+    for (int y = 0; y < image.height(); ++y) {
       for (int x = 0; x < image.width(); ++x)
         for (int channel = 0; channel < 3; ++channel) {
           if (position >= block.size()) {
@@ -166,6 +199,8 @@ QImage xorPixels(QImage image, const QByteArray& key, int version) {
           buffer[offset] = static_cast<char>(static_cast<unsigned char>(buffer[offset]) ^
                                                static_cast<unsigned char>(block[position++]));
         }
+      reportLoopProgress(progress, y + 1, image.height(), 0, 100);
+    }
   } else {
     int offset = 0;
     while (offset < buffer.size()) {
@@ -178,13 +213,16 @@ QImage xorPixels(QImage image, const QByteArray& key, int version) {
         buffer[offset + i] = static_cast<char>(static_cast<unsigned char>(buffer[offset + i]) ^
                                                  static_cast<unsigned char>(mac[i]));
       offset += count;
+      reportLoopProgress(progress, offset, buffer.size(), 0, 100);
     }
   }
   copyFromBgra(buffer, image);
+  reportProgress(progress, 100);
   return image;
 }
 
-QImage shuffleBlocks(QImage image, int block, qint32 seed, bool encrypt) {
+QImage shuffleBlocks(QImage image, int block, qint32 seed, bool encrypt,
+                     const ProgressCallback& progress) {
   if (block < 1) block = 1;
   const int w = image.width(), h = image.height();
   const int bx = (w + block - 1) / block;
@@ -223,7 +261,7 @@ QImage shuffleBlocks(QImage image, int block, qint32 seed, bool encrypt) {
   copyToBgra(image, input);
   output.resize(input.size());
   const int stride = image.bytesPerLine();
-  for (int yb = 0; yb < by; ++yb)
+  for (int yb = 0; yb < by; ++yb) {
     for (int xb = 0; xb < bx; ++xb) {
       int index = yb * bx + xb;
       int source = permutation[static_cast<size_t>(index)];
@@ -238,15 +276,18 @@ QImage shuffleBlocks(QImage image, int block, qint32 seed, bool encrypt) {
                     input.constData() + (sy0 + dy) * stride + sx0 * 4,
                     static_cast<size_t>(bw * 4));
     }
+    reportLoopProgress(progress, yb + 1, by, 0, 100);
+  }
   copyFromBgra(output, image);
+  reportProgress(progress, 100);
   return image;
 }
 
-QImage arnoldScramble(QImage image, bool encrypt, int iterations) {
+QImage arnoldScramble(QImage image, bool encrypt, int iterations, const ProgressCallback& progress) {
   const int n = image.width();
   if (n != image.height()) fail("Arnold 仅支持正方形图片。");
   QImage output = image;
-  for (int y = 0; y < n; ++y)
+  for (int y = 0; y < n; ++y) {
     for (int x = 0; x < n; ++x) {
       int nx = x, ny = y;
       for (int k = 0; k < iterations; ++k) {
@@ -262,6 +303,9 @@ QImage arnoldScramble(QImage image, bool encrypt, int iterations) {
       }
       output.setPixel(nx, ny, image.pixel(x, y));
     }
+    reportLoopProgress(progress, y + 1, n, 0, 100);
+  }
+  reportProgress(progress, 100);
   return output;
 }
 
@@ -299,6 +343,7 @@ QJsonObject toJson(const Options& options) {
   object["IconOverlayBlocksEncryptedBase64"] = QString::fromLatin1(options.iconOverlayBlocksEncrypted.toBase64());
   object["IconOverlayBlockSize"] = options.iconOverlayBlockSize;
   object["IconRandomize"] = options.iconRandomize;
+  object["IconOverlayStoresSource"] = options.iconOverlayStoresSource;
   object["PixelXorVersion"] = options.pixelXorVersion;
   return object;
 }
@@ -318,6 +363,7 @@ Options fromJson(const QJsonObject& object) {
   options.iconOverlayBlocksEncrypted = QByteArray::fromBase64(object["IconOverlayBlocksEncryptedBase64"].toString().toLatin1());
   options.iconOverlayBlockSize = object["IconOverlayBlockSize"].toInt(0);
   options.iconRandomize = object["IconRandomize"].toBool(false);
+  options.iconOverlayStoresSource = object["IconOverlayStoresSource"].toBool(false);
   options.pixelXorVersion = object["PixelXorVersion"].toInt(2);
   return options;
 }
@@ -333,12 +379,163 @@ bool savePng(const QImage& image, const QString& path) {
   return normalize(image).save(path, "PNG");
 }
 
-QImage applyPixelEffect(const QImage& source, const Options& options, const QString& password, bool encrypt) {
+static quint32 updateCrc32(quint32 crc, const char* data, qint64 size) {
+  static const auto table = [] {
+    QVarLengthArray<quint32, 256> values;
+    for (quint32 index = 0; index < 256; ++index) {
+      quint32 value = index;
+      for (int bit = 0; bit < 8; ++bit)
+        value = (value >> 1) ^ ((value & 1U) ? 0xEDB88320U : 0U);
+      values.append(value);
+    }
+    return values;
+  }();
+  for (qint64 index = 0; index < size; ++index)
+    crc = table[(crc ^ static_cast<unsigned char>(data[index])) & 0xFFU] ^ (crc >> 8);
+  return crc;
+}
+
+static void appendPngChunk(QIODevice& output, const QByteArray& type, const QByteArray& data) {
+  QByteArray header(8, '\0');
+  qToBigEndian<quint32>(static_cast<quint32>(data.size()), reinterpret_cast<uchar*>(header.data()));
+  std::memcpy(header.data() + 4, type.constData(), 4);
+  output.write(header);
+  output.write(data);
+  quint32 crc = updateCrc32(0xFFFFFFFFU, type.constData(), type.size());
+  crc = updateCrc32(crc, data.constData(), data.size()) ^ 0xFFFFFFFFU;
+  QByteArray crcBytes(4, '\0');
+  qToBigEndian<quint32>(crc, reinterpret_cast<uchar*>(crcBytes.data()));
+  output.write(crcBytes);
+}
+
+static bool copyBytes(QIODevice& input, QIODevice& output, qint64 count) {
+  QByteArray buffer(64 * 1024, '\0');
+  while (count > 0) {
+    const qint64 requested = qMin<qint64>(count, buffer.size());
+    const qint64 read = input.read(buffer.data(), requested);
+    if (read <= 0 || output.write(buffer.constData(), read) != read) return false;
+    count -= read;
+  }
+  return true;
+}
+
+bool savePng(const QImage& image, const QString& path, const Options& options) {
+  QTemporaryFile temporary(path + ".XXXXXX");
+  if (!temporary.open()) return false;
+  const QString temporaryPath = temporary.fileName();
+  temporary.close();
+  QImageWriter writer(temporaryPath, "PNG");
+  if (!writer.write(normalize(image))) {
+    QFile::remove(temporaryPath);
+    return false;
+  }
+  QFile input(temporaryPath);
+  QSaveFile output(path);
+  if (!input.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly)) {
+    input.close();
+    QFile::remove(temporaryPath);
+    return false;
+  }
+  const QByteArray signature = input.read(8);
+  bool ok = signature.size() == 8 && output.write(signature) == signature.size();
+  const QByteArray metadata = "ECTM1" +
+      qCompress(QJsonDocument(toJson(options)).toJson(QJsonDocument::Compact), 9);
+  while (ok && !input.atEnd()) {
+    const QByteArray header = input.read(8);
+    if (header.size() != 8) {
+      ok = false;
+      break;
+    }
+    const quint32 length = qFromBigEndian<quint32>(
+        reinterpret_cast<const uchar*>(header.constData()));
+    const QByteArray type = header.mid(4);
+    if (type == "IEND") appendPngChunk(output, "enCT", metadata);
+    ok = output.write(header) == header.size() && copyBytes(input, output, qint64(length) + 4);
+  }
+  input.close();
+  QFile::remove(temporaryPath);
+  if (!ok || !output.commit()) return false;
+  return true;
+}
+
+static QByteArray uncompressPngText(const QByteArray& compressed) {
+  qint64 expectedSize = qMax<qint64>(1024 * 1024, qint64(compressed.size()) * 4);
+  while (expectedSize <= 1024 * 1024 * 1024) {
+    QByteArray framed(4, '\0');
+    qToBigEndian<quint32>(static_cast<quint32>(expectedSize), reinterpret_cast<uchar*>(framed.data()));
+    framed += compressed;
+    const QByteArray result = qUncompress(framed);
+    if (!result.isEmpty()) return result;
+    expectedSize *= 2;
+  }
+  return {};
+}
+
+static std::optional<Options> parseEmbeddedMetadata(const QByteArray& metadata) {
+  QJsonParseError parseError;
+  const QJsonDocument document = QJsonDocument::fromJson(metadata, &parseError);
+  if (parseError.error != QJsonParseError::NoError || !document.isObject())
+    fail("图片内嵌加密元数据格式错误。");
+  return fromJson(document.object());
+}
+
+std::optional<Options> readEmbeddedOptions(const QString& path) {
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly)) return std::nullopt;
+  const QByteArray signature = file.read(8);
+  if (signature != QByteArray::fromHex("89504e470d0a1a0a")) {
+    QImageReader reader(path);
+    const QString metadata = reader.text(MetadataTextKey);
+    if (metadata.isEmpty()) return std::nullopt;
+    return parseEmbeddedMetadata(metadata.toUtf8());
+  }
+  while (!file.atEnd()) {
+    const QByteArray header = file.read(8);
+    if (header.size() != 8) break;
+    const quint32 length = qFromBigEndian<quint32>(
+        reinterpret_cast<const uchar*>(header.constData()));
+    if (qint64(length) + 4 > file.size() - file.pos()) fail("PNG 元数据区块长度无效。");
+    const QByteArray type = header.mid(4);
+    if (type == "enCT") {
+      const QByteArray data = file.read(length);
+      file.read(4);
+      if (!data.startsWith("ECTM1")) fail("图片内嵌加密元数据标识无效。");
+      const QByteArray metadata = qUncompress(data.mid(5));
+      if (metadata.isEmpty()) fail("图片内嵌加密元数据解压失败。");
+      return parseEmbeddedMetadata(metadata);
+    }
+    if (type == "tEXt" || type == "zTXt") {
+      const QByteArray data = file.read(length);
+      file.read(4);
+      const int separator = data.indexOf('\0');
+      if (separator < 0 || data.left(separator) != MetadataTextKey) continue;
+      QByteArray metadata;
+      if (type == "tEXt") {
+        metadata = data.mid(separator + 1);
+      } else {
+        if (separator + 1 >= data.size() || data.at(separator + 1) != '\0')
+          fail("PNG 加密元数据压缩方式无效。");
+        metadata = uncompressPngText(data.mid(separator + 2));
+        if (metadata.isEmpty()) fail("PNG 加密元数据解压失败。");
+      }
+      return parseEmbeddedMetadata(metadata);
+    }
+    if (!file.seek(file.pos() + qint64(length) + 4)) break;
+  }
+  return std::nullopt;
+}
+
+QImage applyPixelEffect(const QImage& source, const Options& options, const QString& password, bool encrypt,
+                        const ProgressCallback& progress) {
   QImage image = normalize(source);
-  if (!options.pixelationEnabled) return image;
+  if (!options.pixelationEnabled) {
+    reportProgress(progress, 100);
+    return image;
+  }
+  reportProgress(progress, 0);
   switch (options.mode) {
     case Mode::Mosaic:
-      return mosaic(std::move(image), options.blockSize);
+      return mosaic(std::move(image), options.blockSize, progress);
     case Mode::Permutation: {
       if (password.isEmpty()) fail("缺少密码。");
       QByteArray key = CryptoUtils::deriveKey(password.toUtf8(), options.salt, options.iterations, 32);
@@ -348,12 +545,12 @@ QImage applyPixelEffect(const QImage& source, const Options& options, const QStr
                                        (static_cast<quint32>(static_cast<unsigned char>(hash[1])) << 8) |
                                        (static_cast<quint32>(static_cast<unsigned char>(hash[2])) << 16) |
                                        (static_cast<quint32>(static_cast<unsigned char>(hash[3])) << 24));
-      return permutePixels(std::move(image), seed, encrypt);
+      return permutePixels(std::move(image), seed, encrypt, progress);
     }
     case Mode::XorStream: {
       if (password.isEmpty()) fail("缺少密码。");
       QByteArray key = CryptoUtils::deriveKey(password.toUtf8(), options.salt, options.iterations, 32);
-      return xorPixels(std::move(image), key, options.pixelXorVersion >= 2 ? 2 : 1);
+      return xorPixels(std::move(image), key, options.pixelXorVersion >= 2 ? 2 : 1, progress);
     }
     case Mode::BlockShuffle: {
       if (password.isEmpty()) fail("缺少密码。");
@@ -363,11 +560,11 @@ QImage applyPixelEffect(const QImage& source, const Options& options, const QStr
                                        (static_cast<quint32>(static_cast<unsigned char>(hash[1])) << 8) |
                                        (static_cast<quint32>(static_cast<unsigned char>(hash[2])) << 16) |
                                        (static_cast<quint32>(static_cast<unsigned char>(hash[3])) << 24));
-      return shuffleBlocks(std::move(image), options.blockSize, seed, encrypt);
+      return shuffleBlocks(std::move(image), options.blockSize, seed, encrypt, progress);
     }
     case Mode::ArnoldCat:
       if (password.isEmpty()) fail("缺少密码。");
-      return arnoldScramble(std::move(image), encrypt, 10);
+      return arnoldScramble(std::move(image), encrypt, 10, progress);
   }
   return image;
 }
@@ -386,7 +583,9 @@ static QByteArray decryptBlockData(const QString& password, const QByteArray& sa
   return CryptoUtils::cbcDecrypt(key, data.left(16), data.mid(16));
 }
 
-void applyIconOverlay(QImage& target, Options& options, const QStringList& iconPaths, const QString& password) {
+static void applyIconOverlayImpl(QImage& target, Options& options, const QStringList& iconPaths,
+                                 const QString& password, const QImage& originalSource,
+                                 bool storesSource, const ProgressCallback& progress) {
   if (target.isNull() || !options.iconOverlayEnabled) return;
   QList<QImage> icons;
   for (const QString& path : iconPaths) {
@@ -395,6 +594,8 @@ void applyIconOverlay(QImage& target, Options& options, const QStringList& iconP
   }
   if (icons.isEmpty()) return;
   target = normalize(target);
+  const QImage blockSource = normalize(originalSource);
+  if (blockSource.size() != target.size()) fail("图标遮挡原图尺寸不匹配。");
   const int w = target.width(), h = target.height();
   int block = std::max(4, options.iconOverlayBlockSizeHint);
   block = ((block + 3) / 4) * 4;
@@ -402,6 +603,7 @@ void applyIconOverlay(QImage& target, Options& options, const QStringList& iconP
   const int bx = (w + block - 1) / block;
   const int by = (h + block - 1) / block;
   QByteArray originalBlocks;
+  int reportedRow = -1;
   for (int index = 0; index < bx * by; ++index) {
     int x0 = (index % bx) * block;
     int y0 = (index / bx) * block;
@@ -409,17 +611,23 @@ void applyIconOverlay(QImage& target, Options& options, const QStringList& iconP
     int bh = std::min(block, h - y0);
     for (int y = 0; y < bh; ++y)
       for (int x = 0; x < bw; ++x) {
-        QColor color = target.pixelColor(x0 + x, y0 + y);
+        QColor color = blockSource.pixelColor(x0 + x, y0 + y);
         originalBlocks.append(static_cast<char>(color.blue()));
         originalBlocks.append(static_cast<char>(color.green()));
         originalBlocks.append(static_cast<char>(color.red()));
         originalBlocks.append(static_cast<char>(color.alpha()));
       }
+    const int row = index / bx;
+    if (row != reportedRow) {
+      reportedRow = row;
+      reportLoopProgress(progress, row + 1, by, 0, 30);
+    }
   }
   const float alpha = std::clamp(options.overlayOpacityPercent / 100.0f, 0.01f, 1.0f);
   const qint32 seed = static_cast<qint32>(static_cast<quint64>(QDateTime::currentMSecsSinceEpoch()) * 397U) ^
                       static_cast<qint32>(static_cast<quint32>(w) ^ (static_cast<quint32>(h) << 16));
   LegacyRandom random(seed);
+  reportedRow = -1;
   for (int index = 0; index < bx * by; ++index) {
     int x0 = (index % bx) * block;
     int y0 = (index / bx) * block;
@@ -450,21 +658,53 @@ void applyIconOverlay(QImage& target, Options& options, const QStringList& iconP
         for (int x = 0; x < bw; ++x)
           blendPixel(target, x0 + x, y0 + y, scaled.pixelColor(x, y), alpha);
     }
+    const int row = index / bx;
+    if (row != reportedRow) {
+      reportedRow = row;
+      reportLoopProgress(progress, row + 1, by, 30, 90);
+    }
   }
   if (!originalBlocks.isEmpty() && !password.isEmpty()) {
-    options.iconOverlayBlocksEncrypted = encryptBlockData(password, options.salt.toBase64(), originalBlocks);
+    const QByteArray storedData = storesSource ? qCompress(originalBlocks, 9) : originalBlocks;
+    options.iconOverlayBlocksEncrypted = encryptBlockData(password, options.salt.toBase64(), storedData);
     options.iconOverlayBlockSize = block;
+    options.iconOverlayStoresSource = storesSource;
   }
+  reportProgress(progress, 100);
 }
 
-QImage decryptPipeline(const QImage& encryptedImage, const Options& options, const QString& password) {
+void applyIconOverlay(QImage& target, Options& options, const QStringList& iconPaths, const QString& password,
+                      const ProgressCallback& progress) {
+  applyIconOverlayImpl(target, options, iconPaths, password, target, false, progress);
+}
+
+void applyIconOverlay(QImage& target, Options& options, const QStringList& iconPaths,
+                      const QString& password, const QImage& originalSource,
+                      const ProgressCallback& progress) {
+  applyIconOverlayImpl(target, options, iconPaths, password, originalSource, true, progress);
+}
+
+QImage decryptPipeline(const QImage& encryptedImage, const Options& options, const QString& password,
+                       const ProgressCallback& progress) {
   QImage work = normalize(encryptedImage);
+  reportProgress(progress, 0);
   if (!options.iconOverlayBlocksEncrypted.isEmpty() && options.iconOverlayBlockSize >= 4) {
     QByteArray data = decryptBlockData(password, options.salt.toBase64(), options.iconOverlayBlocksEncrypted);
+    if (options.iconOverlayStoresSource) data = qUncompress(data);
     int block = options.iconOverlayBlockSize;
     int bx = (work.width() + block - 1) / block;
     int by = (work.height() + block - 1) / block;
+    qint64 expectedSize = 0;
+    for (int index = 0; index < bx * by; ++index) {
+      int x0 = (index % bx) * block;
+      int y0 = (index / bx) * block;
+      expectedSize += static_cast<qint64>(std::min(block, work.width() - x0)) *
+                      std::min(block, work.height() - y0) * 4;
+    }
+    if (data.size() != expectedSize)
+      fail("图标遮挡数据解密失败，请检查密码文件和元数据是否匹配。");
     int offset = 0;
+    int reportedRow = -1;
     for (int index = 0; index < bx * by && offset < data.size(); ++index) {
       int x0 = (index % bx) * block;
       int y0 = (index / bx) * block;
@@ -480,9 +720,22 @@ QImage decryptPipeline(const QImage& encryptedImage, const Options& options, con
             static_cast<unsigned char>(data[p]), static_cast<unsigned char>(data[p + 3])));
         }
       offset += need;
+      const int row = index / bx;
+      if (row != reportedRow) {
+        reportedRow = row;
+        reportLoopProgress(progress, row + 1, by, 0, options.iconOverlayStoresSource ? 100 : 50);
+      }
+    }
+    if (options.iconOverlayStoresSource) {
+      reportProgress(progress, 100);
+      return work;
     }
   }
-  return ImageEffects::applyPixelEffect(work, options, password, false);
+  return ImageEffects::applyPixelEffect(work, options, password, false,
+      [&progress, &options](int percent) {
+    reportProgress(progress, options.iconOverlayBlocksEncrypted.isEmpty()
+        ? percent : 50 + percent * 50 / 100);
+  });
 }
 
 QJsonObject Options::toJson() const { return ImageEffects::toJson(*this); }
