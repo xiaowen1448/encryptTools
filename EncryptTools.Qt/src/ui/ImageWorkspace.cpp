@@ -84,9 +84,13 @@ public:
 
   void setImage(const QImage& image) {
     image_ = image;
-    fitToView_ = false;
+    fitToView_ = !viewportSize_.isValid();
     scale_ = 1.0;
     baseScale_ = 1.0;
+    if (!image_.isNull() && viewportSize_.isValid()) {
+      scale_ = fitScale();
+      baseScale_ = scale_;
+    }
     updateWidgetSize();
   }
 
@@ -106,8 +110,8 @@ public:
 
   void resetView() {
     if (image_.isNull()) return;
-    scale_ = 1.0;
-    baseScale_ = 1.0;
+    scale_ = fitScale();
+    baseScale_ = scale_;
     fitToView_ = false;
     updateWidgetSize();
     centerView();
@@ -170,7 +174,11 @@ public:
   void setViewportSize(const QSize& size) {
     if (viewportSize_ == size) return;
     viewportSize_ = size;
-    if (fitToView_ && !image_.isNull()) scale_ = fitScale();
+    if (fitToView_ && !image_.isNull()) {
+      scale_ = fitScale();
+      baseScale_ = scale_;
+      fitToView_ = false;
+    }
     updateWidgetSize();
     if (zoomLabel_->isVisible()) showZoomLabel();
   }
