@@ -705,9 +705,10 @@ static void applyIconOverlayImpl(QImage& target, Options& options, const QString
   if (!originalBlocks.isEmpty() && !password.isEmpty()) {
     reportProgress(progress, 85);
     const QByteArray storedData = storesSource ? qCompress(originalBlocks, 3) : originalBlocks;
+    reportProgress(progress, 86);
     options.iconOverlayBlocksEncrypted = encryptBlockData(password, options.salt.toBase64(),
         storedData, [&progress](int percent) {
-      reportProgress(progress, 85 + percent * 15 / 100);
+      reportProgress(progress, 86 + percent * 14 / 100);
     });
     options.iconOverlayBlockSize = block;
     options.iconOverlayStoresSource = storesSource;

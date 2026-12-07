@@ -397,6 +397,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
   settings.setValue("MainWindow/MainSplitterV2", mainSplitter_->saveState());
   settings.sync();
   fileWorkspace_->saveSettings();
+  imageWorkspace_->saveSettings();
   Logger::writeInternal("Application closing");
   fileWorkspace_->requestStop();
   imageWorkspace_->requestStop();
@@ -621,13 +622,17 @@ void MainWindow::loadShortcuts() {
   shortcuts_["Clear"] = QKeySequence(settings.value("Shortcuts/Clear", "Ctrl+Shift+W").toString());
   shortcuts_["ToggleControls"] = QKeySequence(
       settings.value("Shortcuts/ToggleControls", "Ctrl+Shift+C").toString());
+  shortcuts_["Pause"] = QKeySequence(settings.value("Shortcuts/Pause", "Ctrl+Shift+P").toString());
+  shortcuts_["Start"] = QKeySequence(settings.value("Shortcuts/Start", "Ctrl+Shift+Enter").toString());
 }
 
 void MainWindow::applyShortcuts() {
   fileWorkspace_->setShortcuts(shortcuts_.value("Encrypt"), shortcuts_.value("Decrypt"),
-      shortcuts_.value("Import"), shortcuts_.value("Clear"), shortcuts_.value("ToggleControls"));
+      shortcuts_.value("Import"), shortcuts_.value("Clear"), shortcuts_.value("ToggleControls"),
+      shortcuts_.value("Pause"), shortcuts_.value("Start"));
   imageWorkspace_->setShortcuts(shortcuts_.value("Encrypt"), shortcuts_.value("Decrypt"),
-      shortcuts_.value("Import"), shortcuts_.value("Clear"), shortcuts_.value("ToggleControls"));
+      shortcuts_.value("Import"), shortcuts_.value("Clear"), shortcuts_.value("ToggleControls"),
+      shortcuts_.value("Pause"), shortcuts_.value("Start"));
 }
 
 void MainWindow::showShortcutSettings() {
@@ -642,7 +647,8 @@ void MainWindow::showShortcutSettings() {
   QHash<QString, QKeySequenceEdit*> editors;
   const QList<QPair<QString, QString>> actions{
       {"Encrypt", "加密"}, {"Decrypt", "解密"}, {"Import", "导入文件/图片"},
-      {"Clear", "清空工作区"}, {"ToggleControls", "折叠/展开按钮区"}};
+      {"Clear", "清空工作区"}, {"ToggleControls", "折叠/展开按钮区"},
+      {"Pause", "暂停任务"}, {"Start", "启动/继续任务"}};
   for (const auto& action : actions) {
     auto* editor = new QKeySequenceEdit(shortcuts_.value(action.first), &dialog);
     editors.insert(action.first, editor);

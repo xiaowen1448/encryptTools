@@ -36,10 +36,12 @@ public:
   explicit ImageWorkspace(QWidget* parent = nullptr);
   ~ImageWorkspace() override;
   void refreshPasswords();
+  void saveSettings();
   void requestStop();
   void setShortcuts(const QKeySequence& encrypt, const QKeySequence& decrypt,
                     const QKeySequence& import, const QKeySequence& clear,
-                    const QKeySequence& toggleControls);
+                    const QKeySequence& toggleControls, const QKeySequence& pause,
+                    const QKeySequence& start);
 
 protected:
   bool eventFilter(QObject* watched, QEvent* event) override;
@@ -50,6 +52,8 @@ protected:
 
 private slots:
   void importFiles();
+  void pauseTask();
+  void startTask();
   void importIcons(bool fromDirectory);
   void encryptImages();
   void decryptImages();
@@ -64,6 +68,7 @@ private slots:
   void closeAllImageTabs();
 
 private:
+  void loadSettings();
   struct ImageTab {
     QString path;
     QImage source;
@@ -79,6 +84,7 @@ private:
 
   void addImage(const QString& path);
   void applyPaths(const QStringList& paths);
+  void resetImageViews(int index);
   void zoomCurrentAtCursor(qreal factor);
   void refreshPreview(int index);
   void refreshIcons();
@@ -113,6 +119,8 @@ private:
   QShortcut* importShortcut_ = nullptr;
   QShortcut* clearShortcut_ = nullptr;
   QShortcut* toggleControlsShortcut_ = nullptr;
+  QShortcut* pauseShortcut_ = nullptr;
+  QShortcut* startShortcut_ = nullptr;
   QLabel* taskStateLabel_ = nullptr;
   QProgressBar* totalProgress_ = nullptr;
   QLabel* totalProgressLabel_ = nullptr;
@@ -130,6 +138,7 @@ private:
   bool savingOutputs_ = false;
   bool clearRequested_ = false;
   int progressTotal_ = 0;
+  int pausedImagePercent_ = 0;
   bool lastEncrypt_ = false;
   int nextImageIndex_ = 0;
 };

@@ -511,6 +511,8 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   importShortcut_ = new QShortcut(this);
   clearShortcut_ = new QShortcut(this);
   toggleControlsShortcut_ = new QShortcut(this);
+  pauseShortcut_ = new QShortcut(this);
+  startShortcut_ = new QShortcut(this);
   connect(encryptShortcut_, &QShortcut::activated, this, &FileWorkspace::startEncrypt);
   connect(decryptShortcut_, &QShortcut::activated, this, &FileWorkspace::startDecrypt);
   connect(importShortcut_, &QShortcut::activated, this, &FileWorkspace::importFiles);
@@ -518,6 +520,8 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   connect(toggleControlsShortcut_, &QShortcut::activated, this, [this] {
     setControlsCollapsed(!controlsCollapsed_);
   });
+  connect(pauseShortcut_, &QShortcut::activated, this, &FileWorkspace::pauseTask);
+  connect(startShortcut_, &QShortcut::activated, this, &FileWorkspace::startTask);
   controlsLayout->addWidget(optionsBox);
 
   auto* actionLayout = new QHBoxLayout;
@@ -2220,12 +2224,24 @@ void FileWorkspace::importFiles() {
 
 void FileWorkspace::setShortcuts(const QKeySequence& encrypt, const QKeySequence& decrypt,
                                  const QKeySequence& import, const QKeySequence& clear,
-                                 const QKeySequence& toggleControls) {
+                                 const QKeySequence& toggleControls, const QKeySequence& pause,
+                                 const QKeySequence& start) {
   encryptShortcut_->setKey(encrypt);
   decryptShortcut_->setKey(decrypt);
   importShortcut_->setKey(import);
   clearShortcut_->setKey(clear);
   toggleControlsShortcut_->setKey(toggleControls);
+  pauseShortcut_->setKey(pause);
+  startShortcut_->setKey(start);
+}
+
+void FileWorkspace::pauseTask() {
+  if (busy_) cancel();
+}
+
+void FileWorkspace::startTask() {
+  if (resumeAvailable_) runTask(lastEncrypt_, true, lastAllowEncrypted_);
+  else startEncrypt();
 }
 
 void FileWorkspace::clearList() {

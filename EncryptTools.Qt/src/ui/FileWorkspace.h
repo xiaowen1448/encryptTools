@@ -55,7 +55,8 @@ public:
   bool loadTaskProgress(const QString& filePath);
   void setShortcuts(const QKeySequence& encrypt, const QKeySequence& decrypt,
                     const QKeySequence& import, const QKeySequence& clear,
-                    const QKeySequence& toggleControls);
+                    const QKeySequence& toggleControls, const QKeySequence& pause,
+                    const QKeySequence& start);
 
 protected:
   bool eventFilter(QObject* watched, QEvent* event) override;
@@ -64,6 +65,8 @@ protected:
 
 private slots:
   void importFiles();
+  void pauseTask();
+  void startTask();
   void pastePaths();
   void clearList();
   void refreshWorkspace();
@@ -152,6 +155,8 @@ private:
   QShortcut* importShortcut_ = nullptr;
   QShortcut* clearShortcut_ = nullptr;
   QShortcut* toggleControlsShortcut_ = nullptr;
+  QShortcut* pauseShortcut_ = nullptr;
+  QShortcut* startShortcut_ = nullptr;
   QComboBox* pageSizeCombo_ = nullptr;
   QWidget* pagerWidget_ = nullptr;
   QPushButton* previousPageButton_ = nullptr;
