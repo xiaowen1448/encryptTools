@@ -40,6 +40,13 @@ void reportLoopProgress(const ProgressCallback& progress, qint64 done, qint64 to
   reportProgress(progress, percent);
 }
 
+void emitPreview(const PreviewCallback& preview, const QImage& image, int row, int rows) {
+  if (!preview || image.isNull() || rows <= 0) return;
+  const int step = std::max(1, rows / 12);
+  if (row % step != 0 && row != rows) return;
+  preview(image);
+}
+
 QByteArray decodeSalt(const QByteArray& saltBase64) {
   QByteArray salt = QByteArray::fromBase64(saltBase64);
   if (salt.size() < 8) salt = "IconOverlayBlocks";
@@ -117,7 +124,8 @@ void copyFromBgra(const QByteArray& buffer, QImage& image) {
     std::memcpy(image.scanLine(y), buffer.constData() + y * stride, static_cast<size_t>(image.width() * 4));
 }
 
-QImage mosaic(QImage image, int block, const ProgressCallback& progress) {
+QImage mosaic(QImage image, int block, const ProgressCallback& progress,
+              const PreviewCallback& preview) {
   if (block < 1) block = 1;
   const int rows = (image.height() + block - 1) / block;
   int row = 0;
@@ -136,11 +144,13 @@ QImage mosaic(QImage image, int block, const ProgressCallback& progress) {
           image.setPixelColor(x + dx, y + dy, avg);
     }
     reportLoopProgress(progress, row + 1, rows, 0, 100);
+    emitPreview(preview, image, row + 1, rows);
   }
   return image;
 }
 
-QImage permutePixels(QImage image, qint32 seed, bool encrypt, const ProgressCallback& progress) {
+QImage permutePixels(QImage image, qint32 seed, bool encrypt, const ProgressCallback& progress,
+                     const PreviewCallback& preview) {
   const int w = image.width(), h = image.height();
   QByteArray input, output;
   copyToBgra(image, input);
@@ -172,13 +182,16 @@ QImage permutePixels(QImage image, qint32 seed, bool encrypt, const ProgressCall
                   input.constData() + (source / w) * stride + (source % w) * 4, 4);
     }
     reportLoopProgress(progress, y + 1, h, 45, 100);
+    std::memcpy(image.scanLine(y), output.constData() + y * stride, stride);
+    emitPreview(preview, image, y + 1, h);
   }
   copyFromBgra(output, image);
   reportProgress(progress, 100);
   return image;
 }
 
-QImage xorPixels(QImage image, const QByteArray& key, int version, const ProgressCallback& progress) {
+QImage xorPixels(QImage image, const QByteArray& key, int version, const ProgressCallback& progress,
+                 const PreviewCallback& preview) {
   QByteArray buffer;
   copyToBgra(image, buffer);
   quint64 counter = 0;
@@ -200,6 +213,9 @@ QImage xorPixels(QImage image, const QByteArray& key, int version, const Progres
                                                static_cast<unsigned char>(block[position++]));
         }
       reportLoopProgress(progress, y + 1, image.height(), 0, 100);
+      std::memcpy(image.scanLine(y), buffer.constData() + y * image.bytesPerLine(),
+                  image.bytesPerLine());
+      emitPreview(preview, image, y + 1, image.height());
     }
   } else {
     int offset = 0;
@@ -222,7 +238,7 @@ QImage xorPixels(QImage image, const QByteArray& key, int version, const Progres
 }
 
 QImage shuffleBlocks(QImage image, int block, qint32 seed, bool encrypt,
-                     const ProgressCallback& progress) {
+                     const ProgressCallback& progress, const PreviewCallback& preview) {
   if (block < 1) block = 1;
   const int w = image.width(), h = image.height();
   const int bx = (w + block - 1) / block;
@@ -277,13 +293,19 @@ QImage shuffleBlocks(QImage image, int block, qint32 seed, bool encrypt,
                     static_cast<size_t>(bw * 4));
     }
     reportLoopProgress(progress, yb + 1, by, 0, 100);
+    const int firstRow = yb * block;
+    const int lastRow = std::min(h, firstRow + block);
+    for (int y = firstRow; y < lastRow; ++y)
+      std::memcpy(image.scanLine(y), output.constData() + y * stride, stride);
+    emitPreview(preview, image, yb + 1, by);
   }
   copyFromBgra(output, image);
   reportProgress(progress, 100);
   return image;
 }
 
-QImage arnoldScramble(QImage image, bool encrypt, int iterations, const ProgressCallback& progress) {
+QImage arnoldScramble(QImage image, bool encrypt, int iterations, const ProgressCallback& progress,
+                      const PreviewCallback& preview) {
   const int n = image.width();
   if (n != image.height()) fail("Arnold 仅支持正方形图片。");
   QImage output = image;
@@ -304,6 +326,7 @@ QImage arnoldScramble(QImage image, bool encrypt, int iterations, const Progress
       output.setPixel(nx, ny, image.pixel(x, y));
     }
     reportLoopProgress(progress, y + 1, n, 0, 100);
+    emitPreview(preview, output, y + 1, n);
   }
   reportProgress(progress, 100);
   return output;
@@ -526,7 +549,7 @@ std::optional<Options> readEmbeddedOptions(const QString& path) {
 }
 
 QImage applyPixelEffect(const QImage& source, const Options& options, const QString& password, bool encrypt,
-                        const ProgressCallback& progress) {
+                        const ProgressCallback& progress, const PreviewCallback& preview) {
   QImage image = normalize(source);
   if (!options.pixelationEnabled) {
     reportProgress(progress, 100);
@@ -534,8 +557,10 @@ QImage applyPixelEffect(const QImage& source, const Options& options, const QStr
   }
   reportProgress(progress, 0);
   switch (options.mode) {
+    case Mode::IconOverlay:
+      return image;
     case Mode::Mosaic:
-      return mosaic(std::move(image), options.blockSize, progress);
+      return mosaic(std::move(image), options.blockSize, progress, preview);
     case Mode::Permutation: {
       if (password.isEmpty()) fail("缺少密码。");
       QByteArray key = CryptoUtils::deriveKey(password.toUtf8(), options.salt, options.iterations, 32);
@@ -545,12 +570,12 @@ QImage applyPixelEffect(const QImage& source, const Options& options, const QStr
                                        (static_cast<quint32>(static_cast<unsigned char>(hash[1])) << 8) |
                                        (static_cast<quint32>(static_cast<unsigned char>(hash[2])) << 16) |
                                        (static_cast<quint32>(static_cast<unsigned char>(hash[3])) << 24));
-      return permutePixels(std::move(image), seed, encrypt, progress);
+      return permutePixels(std::move(image), seed, encrypt, progress, preview);
     }
     case Mode::XorStream: {
       if (password.isEmpty()) fail("缺少密码。");
       QByteArray key = CryptoUtils::deriveKey(password.toUtf8(), options.salt, options.iterations, 32);
-      return xorPixels(std::move(image), key, options.pixelXorVersion >= 2 ? 2 : 1, progress);
+      return xorPixels(std::move(image), key, options.pixelXorVersion >= 2 ? 2 : 1, progress, preview);
     }
     case Mode::BlockShuffle: {
       if (password.isEmpty()) fail("缺少密码。");
@@ -560,32 +585,47 @@ QImage applyPixelEffect(const QImage& source, const Options& options, const QStr
                                        (static_cast<quint32>(static_cast<unsigned char>(hash[1])) << 8) |
                                        (static_cast<quint32>(static_cast<unsigned char>(hash[2])) << 16) |
                                        (static_cast<quint32>(static_cast<unsigned char>(hash[3])) << 24));
-      return shuffleBlocks(std::move(image), options.blockSize, seed, encrypt, progress);
+      return shuffleBlocks(std::move(image), options.blockSize, seed, encrypt, progress, preview);
     }
     case Mode::ArnoldCat:
       if (password.isEmpty()) fail("缺少密码。");
-      return arnoldScramble(std::move(image), encrypt, 10, progress);
+      return arnoldScramble(std::move(image), encrypt, 10, progress, preview);
   }
   return image;
 }
 
-static QByteArray encryptBlockData(const QString& password, const QByteArray& saltBase64, const QByteArray& data) {
+static QByteArray encryptBlockData(const QString& password, const QByteArray& saltBase64,
+                                   const QByteArray& data, const ProgressCallback& progress) {
   if (password.isEmpty() || data.isEmpty()) return {};
+  reportProgress(progress, 0);
   QByteArray key = CryptoUtils::deriveKey(password.toUtf8(), decodeSalt(saltBase64), 10000, 32);
+  reportProgress(progress, 50);
   QByteArray iv = CryptoUtils::randomBytes(16);
-  QByteArray encrypted = CryptoUtils::cbcEncrypt(key, iv, data);
+  QByteArray encrypted = CryptoUtils::cbcEncrypt(key, iv, data, [&progress](int percent) {
+    reportProgress(progress, 50 + percent * 50 / 100);
+  });
+  reportProgress(progress, 100);
   return iv + encrypted;
 }
 
-static QByteArray decryptBlockData(const QString& password, const QByteArray& saltBase64, const QByteArray& data) {
+static QByteArray decryptBlockData(const QString& password, const QByteArray& saltBase64,
+                                   const QByteArray& data, const ProgressCallback& progress) {
   if (password.isEmpty() || data.size() < 16) return {};
+  reportProgress(progress, 0);
   QByteArray key = CryptoUtils::deriveKey(password.toUtf8(), decodeSalt(saltBase64), 10000, 32);
-  return CryptoUtils::cbcDecrypt(key, data.left(16), data.mid(16));
+  reportProgress(progress, 50);
+  QByteArray plaintext = CryptoUtils::cbcDecrypt(key, data.left(16), data.mid(16),
+      [&progress](int percent) {
+    reportProgress(progress, 50 + percent * 50 / 100);
+  });
+  reportProgress(progress, 100);
+  return plaintext;
 }
 
 static void applyIconOverlayImpl(QImage& target, Options& options, const QStringList& iconPaths,
                                  const QString& password, const QImage& originalSource,
-                                 bool storesSource, const ProgressCallback& progress) {
+                                 bool storesSource, const ProgressCallback& progress,
+                                 const PreviewCallback& preview) {
   if (target.isNull() || !options.iconOverlayEnabled) return;
   QList<QImage> icons;
   for (const QString& path : iconPaths) {
@@ -602,6 +642,7 @@ static void applyIconOverlayImpl(QImage& target, Options& options, const QString
   block = std::min(block, std::min(w, h));
   const int bx = (w + block - 1) / block;
   const int by = (h + block - 1) / block;
+  emitPreview(preview, target, 1, 1);
   QByteArray originalBlocks;
   int reportedRow = -1;
   for (int index = 0; index < bx * by; ++index) {
@@ -609,14 +650,10 @@ static void applyIconOverlayImpl(QImage& target, Options& options, const QString
     int y0 = (index / bx) * block;
     int bw = std::min(block, w - x0);
     int bh = std::min(block, h - y0);
-    for (int y = 0; y < bh; ++y)
-      for (int x = 0; x < bw; ++x) {
-        QColor color = blockSource.pixelColor(x0 + x, y0 + y);
-        originalBlocks.append(static_cast<char>(color.blue()));
-        originalBlocks.append(static_cast<char>(color.green()));
-        originalBlocks.append(static_cast<char>(color.red()));
-        originalBlocks.append(static_cast<char>(color.alpha()));
-      }
+    for (int y = 0; y < bh; ++y) {
+      const auto* source = blockSource.constScanLine(y0 + y) + x0 * 4;
+      originalBlocks.append(reinterpret_cast<const char*>(source), bw * 4);
+    }
     const int row = index / bx;
     if (row != reportedRow) {
       reportedRow = row;
@@ -661,12 +698,17 @@ static void applyIconOverlayImpl(QImage& target, Options& options, const QString
     const int row = index / bx;
     if (row != reportedRow) {
       reportedRow = row;
-      reportLoopProgress(progress, row + 1, by, 30, 90);
+      reportLoopProgress(progress, row + 1, by, 30, 80);
+      emitPreview(preview, target, row + 1, by);
     }
   }
   if (!originalBlocks.isEmpty() && !password.isEmpty()) {
-    const QByteArray storedData = storesSource ? qCompress(originalBlocks, 9) : originalBlocks;
-    options.iconOverlayBlocksEncrypted = encryptBlockData(password, options.salt.toBase64(), storedData);
+    reportProgress(progress, 85);
+    const QByteArray storedData = storesSource ? qCompress(originalBlocks, 3) : originalBlocks;
+    options.iconOverlayBlocksEncrypted = encryptBlockData(password, options.salt.toBase64(),
+        storedData, [&progress](int percent) {
+      reportProgress(progress, 85 + percent * 15 / 100);
+    });
     options.iconOverlayBlockSize = block;
     options.iconOverlayStoresSource = storesSource;
   }
@@ -674,23 +716,27 @@ static void applyIconOverlayImpl(QImage& target, Options& options, const QString
 }
 
 void applyIconOverlay(QImage& target, Options& options, const QStringList& iconPaths, const QString& password,
-                      const ProgressCallback& progress) {
-  applyIconOverlayImpl(target, options, iconPaths, password, target, false, progress);
+                      const ProgressCallback& progress, const PreviewCallback& preview) {
+  applyIconOverlayImpl(target, options, iconPaths, password, target, false, progress, preview);
 }
 
 void applyIconOverlay(QImage& target, Options& options, const QStringList& iconPaths,
                       const QString& password, const QImage& originalSource,
-                      const ProgressCallback& progress) {
-  applyIconOverlayImpl(target, options, iconPaths, password, originalSource, true, progress);
+                      const ProgressCallback& progress, const PreviewCallback& preview) {
+  applyIconOverlayImpl(target, options, iconPaths, password, originalSource, true, progress, preview);
 }
 
 QImage decryptPipeline(const QImage& encryptedImage, const Options& options, const QString& password,
-                       const ProgressCallback& progress) {
+                       const ProgressCallback& progress, const PreviewCallback& preview) {
   QImage work = normalize(encryptedImage);
   reportProgress(progress, 0);
   if (!options.iconOverlayBlocksEncrypted.isEmpty() && options.iconOverlayBlockSize >= 4) {
-    QByteArray data = decryptBlockData(password, options.salt.toBase64(), options.iconOverlayBlocksEncrypted);
+    QByteArray data = decryptBlockData(password, options.salt.toBase64(),
+        options.iconOverlayBlocksEncrypted, [&progress](int percent) {
+      reportProgress(progress, percent * 40 / 100);
+    });
     if (options.iconOverlayStoresSource) data = qUncompress(data);
+    reportProgress(progress, 50);
     int block = options.iconOverlayBlockSize;
     int bx = (work.width() + block - 1) / block;
     int by = (work.height() + block - 1) / block;
@@ -712,18 +758,17 @@ QImage decryptPipeline(const QImage& encryptedImage, const Options& options, con
       int bh = std::min(block, work.height() - y0);
       int need = bw * bh * 4;
       if (offset + need > data.size()) break;
-      for (int y = 0; y < bh; ++y)
-        for (int x = 0; x < bw; ++x) {
-          int p = offset + (y * bw + x) * 4;
-          work.setPixelColor(x0 + x, y0 + y, QColor(
-            static_cast<unsigned char>(data[p + 2]), static_cast<unsigned char>(data[p + 1]),
-            static_cast<unsigned char>(data[p]), static_cast<unsigned char>(data[p + 3])));
-        }
+      for (int y = 0; y < bh; ++y) {
+        const char* source = data.constData() + offset + y * bw * 4;
+        auto* destination = work.scanLine(y0 + y) + x0 * 4;
+        std::memcpy(destination, source, bw * 4);
+      }
       offset += need;
       const int row = index / bx;
       if (row != reportedRow) {
         reportedRow = row;
-        reportLoopProgress(progress, row + 1, by, 0, options.iconOverlayStoresSource ? 100 : 50);
+        reportLoopProgress(progress, row + 1, by, 50, options.iconOverlayStoresSource ? 100 : 50);
+        emitPreview(preview, work, row + 1, by);
       }
     }
     if (options.iconOverlayStoresSource) {
@@ -735,7 +780,7 @@ QImage decryptPipeline(const QImage& encryptedImage, const Options& options, con
       [&progress, &options](int percent) {
     reportProgress(progress, options.iconOverlayBlocksEncrypted.isEmpty()
         ? percent : 50 + percent * 50 / 100);
-  });
+  }, preview);
 }
 
 QJsonObject Options::toJson() const { return ImageEffects::toJson(*this); }

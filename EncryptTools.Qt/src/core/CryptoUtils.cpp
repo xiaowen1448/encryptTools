@@ -131,7 +131,8 @@ static const EVP_CIPHER* cbcCipher(int keyLength) {
   }
 }
 
-QByteArray cbcEncrypt(QByteArrayView key, QByteArrayView iv, QByteArrayView plaintext) {
+QByteArray cbcEncrypt(QByteArrayView key, QByteArrayView iv, QByteArrayView plaintext,
+                      const std::function<void(int)>& progress) {
   const EVP_CIPHER* cipher = cbcCipher(static_cast<int>(key.size()));
   if (!cipher || iv.size() != 16)
     return {};
@@ -140,21 +141,34 @@ QByteArray cbcEncrypt(QByteArrayView key, QByteArrayView iv, QByteArrayView plai
     return {};
   QByteArray result(plaintext.size() + 32, '\0');
   int length = 0;
+  auto report = [&progress](int percent) {
+    if (progress) progress(qBound(0, percent, 100));
+  };
+  report(0);
   bool ok = EVP_EncryptInit_ex(ctx, cipher, nullptr,
       reinterpret_cast<const unsigned char*>(key.constData()),
       reinterpret_cast<const unsigned char*>(iv.constData())) == 1;
-  if (ok) ok = EVP_EncryptUpdate(ctx, reinterpret_cast<unsigned char*>(result.data()), &length,
-      reinterpret_cast<const unsigned char*>(plaintext.constData()), static_cast<int>(plaintext.size())) == 1;
+  constexpr int chunkSize = 1024 * 1024;
+  for (int offset = 0; ok && offset < plaintext.size(); offset += chunkSize) {
+    const int chunk = qMin(chunkSize, plaintext.size() - offset);
+    int outputLength = 0;
+    ok = EVP_EncryptUpdate(ctx, reinterpret_cast<unsigned char*>(result.data()) + length,
+        &outputLength, reinterpret_cast<const unsigned char*>(plaintext.constData()) + offset,
+        chunk) == 1;
+    length += outputLength;
+    report((offset + chunk) * 100 / plaintext.size());
+  }
   int finalLength = 0;
   if (ok) ok = EVP_EncryptFinal_ex(ctx, reinterpret_cast<unsigned char*>(result.data()) + length, &finalLength) == 1;
   EVP_CIPHER_CTX_free(ctx);
-  if (!ok)
-    return {};
+  if (!ok) return {};
   result.resize(length + finalLength);
+  report(100);
   return result;
 }
 
-QByteArray cbcDecrypt(QByteArrayView key, QByteArrayView iv, QByteArrayView ciphertext) {
+QByteArray cbcDecrypt(QByteArrayView key, QByteArrayView iv, QByteArrayView ciphertext,
+                      const std::function<void(int)>& progress) {
   const EVP_CIPHER* cipher = cbcCipher(static_cast<int>(key.size()));
   if (!cipher || iv.size() != 16 || ciphertext.isEmpty() || ciphertext.size() % 16 != 0)
     return {};
@@ -163,17 +177,29 @@ QByteArray cbcDecrypt(QByteArrayView key, QByteArrayView iv, QByteArrayView ciph
     return {};
   QByteArray result(ciphertext.size() + 32, '\0');
   int length = 0;
+  auto report = [&progress](int percent) {
+    if (progress) progress(qBound(0, percent, 100));
+  };
+  report(0);
   bool ok = EVP_DecryptInit_ex(ctx, cipher, nullptr,
       reinterpret_cast<const unsigned char*>(key.constData()),
       reinterpret_cast<const unsigned char*>(iv.constData())) == 1;
-  if (ok) ok = EVP_DecryptUpdate(ctx, reinterpret_cast<unsigned char*>(result.data()), &length,
-      reinterpret_cast<const unsigned char*>(ciphertext.constData()), static_cast<int>(ciphertext.size())) == 1;
+  constexpr int chunkSize = 1024 * 1024;
+  for (int offset = 0; ok && offset < ciphertext.size(); offset += chunkSize) {
+    const int chunk = qMin(chunkSize, ciphertext.size() - offset);
+    int outputLength = 0;
+    ok = EVP_DecryptUpdate(ctx, reinterpret_cast<unsigned char*>(result.data()) + length,
+        &outputLength, reinterpret_cast<const unsigned char*>(ciphertext.constData()) + offset,
+        chunk) == 1;
+    length += outputLength;
+    report((offset + chunk) * 100 / ciphertext.size());
+  }
   int finalLength = 0;
   if (ok) ok = EVP_DecryptFinal_ex(ctx, reinterpret_cast<unsigned char*>(result.data()) + length, &finalLength) == 1;
   EVP_CIPHER_CTX_free(ctx);
-  if (!ok)
-    return {};
+  if (!ok) return {};
   result.resize(length + finalLength);
+  report(100);
   return result;
 }
 }

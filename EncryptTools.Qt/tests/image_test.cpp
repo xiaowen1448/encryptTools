@@ -1,4 +1,4 @@
-#include <QGuiApplication>
+#include <QCoreApplication>
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -20,7 +20,7 @@ static bool equalImages(const QImage& a, const QImage& b) {
 }
 
 int main(int argc, char** argv) {
-  QGuiApplication app(argc, argv);
+  QCoreApplication app(argc, argv);
   const QString root = "/tmp/encrypttools-image-vectors";
   QTemporaryDir generatedDirectory;
   if (!generatedDirectory.isValid()) throw std::runtime_error("cannot create test directory");
@@ -101,6 +101,28 @@ int main(int argc, char** argv) {
         !equalImages(source, progressDecrypted))
       throw std::runtime_error("decryption should report intermediate progress");
 
+    auto overlayProgressOptions = options;
+    QImage overlayProgressImage = source;
+    std::vector<int> overlayProgressValues;
+    int overlayPreviewCount = 0;
+    int overlayLastProgress = -1;
+    ImageEffects::applyIconOverlay(overlayProgressImage, overlayProgressOptions, {iconPath},
+        "test-password", source, [&](int percent) {
+      if (percent < overlayLastProgress || percent > 100)
+        throw std::runtime_error("overlay progress must be monotonic and bounded");
+      if (percent > overlayLastProgress) overlayProgressValues.push_back(percent);
+      overlayLastProgress = percent;
+    }, [&](const QImage&) {
+      ++overlayPreviewCount;
+    });
+    bool hasLateIntermediateProgress = false;
+    for (int percent : overlayProgressValues)
+      if (percent > 90 && percent < 100) hasLateIntermediateProgress = true;
+    if (!hasLateIntermediateProgress || overlayPreviewCount < 2 || overlayLastProgress != 100 ||
+        !equalImages(source, ImageEffects::decryptPipeline(
+            overlayProgressImage, overlayProgressOptions, "test-password")))
+      throw std::runtime_error("overlay final encryption should report late progress");
+
     QImage tinyImage(2, 2, QImage::Format_ARGB32);
     tinyImage.fill(Qt::white);
     QJsonObject largeMetadata = options.toJson();
@@ -114,6 +136,7 @@ int main(int argc, char** argv) {
       throw std::runtime_error("large PNG text metadata should be readable");
 
     for (auto mode : {ImageEffects::Mode::Permutation, ImageEffects::Mode::XorStream,
+                      ImageEffects::Mode::IconOverlay,
                       ImageEffects::Mode::BlockShuffle, ImageEffects::Mode::ArnoldCat}) {
       options.mode = mode;
       QImage encrypted = ImageEffects::applyPixelEffect(source, options, "test-password", true);

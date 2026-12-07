@@ -22,6 +22,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QIcon>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -37,6 +38,7 @@
 #include <QSignalBlocker>
 #include <QSaveFile>
 #include <QScrollBar>
+#include <QShortcut>
 #include <QStyledItemDelegate>
 #include <QSplitter>
 #include <QRegularExpression>
@@ -148,6 +150,14 @@ QString completedTypeText(const QString& status, bool encrypt) {
   return {};
 }
 
+QIcon fileTypeIcon(const QString& typeText) {
+  if (typeText.contains("已加密") || typeText.contains("部分加密"))
+    return QIcon(":/icons/ico/status/locked.ico");
+  if (typeText.contains("未加密") || typeText.contains("已解密"))
+    return QIcon(":/icons/ico/status/unlocked.ico");
+  return {};
+}
+
 bool hasEncryptionSuffix(const QString& path, const QString& suffix) {
   const QString fileName = QFileInfo(path).fileName();
   auto endsWith = [&fileName](const QString& candidate) {
@@ -164,7 +174,7 @@ public:
              const QModelIndex& index) const override {
     QStyledItemDelegate::paint(painter, option, index);
     const int value = qBound(0, index.data(Qt::UserRole).toInt(), 100);
-    const int barHeight = qMax(18, option.fontMetrics.height() + 4);
+    const int barHeight = qMax(8, option.fontMetrics.height() * 2 / 3);
     const int barTop = option.rect.center().y() - barHeight / 2;
     const QRect barRect(option.rect.left() + 4, barTop,
                         qMax(0, option.rect.width() - 8), barHeight);
@@ -468,34 +478,62 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   optionsRow->addStretch();
   optionsLayout->addLayout(optionsRow);
 
+  auto* importButton = new QPushButton("导入文件", optionsBox);
+  importButton->setToolTip("选择一个或多个文件导入工作区");
   auto* pasteButton = new QPushButton("粘贴路径和文件", optionsBox);
+  pasteButton->setToolTip("粘贴文件、目录或路径，也可按 Ctrl+V");
   auto* clearButton = new QPushButton("清空列表", optionsBox);
   auto* refreshWorkspaceButton = new QPushButton("刷新工作区", optionsBox);
+  updateHeaderButton_ = new QPushButton("更新头信息", optionsBox);
+  updateHeaderButton_->setToolTip("更新密码文件匹配的旧版加密文件头信息");
   auto* importButtons = new QHBoxLayout;
   importButtons->setSpacing(6);
+  importButtons->addWidget(importButton);
   importButtons->addWidget(pasteButton);
   importButtons->addWidget(clearButton);
   importButtons->addWidget(refreshWorkspaceButton);
+  importButtons->addWidget(updateHeaderButton_);
   importButtons->addStretch();
   optionsLayout->addLayout(importButtons);
+  connect(importButton, &QPushButton::clicked, this, &FileWorkspace::importFiles);
   connect(pasteButton, &QPushButton::clicked, this, &FileWorkspace::pastePaths);
   connect(clearButton, &QPushButton::clicked, this, &FileWorkspace::clearList);
   connect(refreshWorkspaceButton, &QPushButton::clicked, this, &FileWorkspace::refreshWorkspace);
+  connect(updateHeaderButton_, &QPushButton::clicked, this, &FileWorkspace::updateHeaderInfos);
   connect(recursiveCheck_, &QCheckBox::toggled, this, [this](bool) {
     if (!busy_ && !scanning_) applyPaths({});
+  });
+  auto* pasteShortcut = new QShortcut(QKeySequence("Ctrl+V"), this, nullptr, nullptr,
+                                      Qt::WindowShortcut);
+  connect(pasteShortcut, &QShortcut::activated, this, &FileWorkspace::pastePaths);
+  encryptShortcut_ = new QShortcut(this);
+  decryptShortcut_ = new QShortcut(this);
+  importShortcut_ = new QShortcut(this);
+  clearShortcut_ = new QShortcut(this);
+  toggleControlsShortcut_ = new QShortcut(this);
+  connect(encryptShortcut_, &QShortcut::activated, this, &FileWorkspace::startEncrypt);
+  connect(decryptShortcut_, &QShortcut::activated, this, &FileWorkspace::startDecrypt);
+  connect(importShortcut_, &QShortcut::activated, this, &FileWorkspace::importFiles);
+  connect(clearShortcut_, &QShortcut::activated, this, &FileWorkspace::clearList);
+  connect(toggleControlsShortcut_, &QShortcut::activated, this, [this] {
+    setControlsCollapsed(!controlsCollapsed_);
   });
   controlsLayout->addWidget(optionsBox);
 
   auto* actionLayout = new QHBoxLayout;
   encryptButton_ = new QPushButton("开始加密", this);
   decryptButton_ = new QPushButton("开始解密", this);
-  updateHeaderButton_ = new QPushButton("更新头信息", this);
-  updateHeaderButton_->setToolTip("更新密码文件匹配的旧版加密文件头信息");
-  cancelButton_ = new QPushButton("暂停", this);
+  cancelButton_ = new QPushButton(this);
+  cancelButton_->setIcon(QIcon(":/icons/ico/controls/pause.ico"));
+  cancelButton_->setIconSize(QSize(cancelButton_->fontMetrics().height(),
+                                   cancelButton_->fontMetrics().height()));
+  cancelButton_->setToolTip("暂停");
+  cancelButton_->setFixedWidth(32);
   cancelButton_->setEnabled(false);
   cancelButton_->hide();
   completionLabel_ = new QLabel(this);
-  completionLabel_->setText("✓ 已完成");
+  completionLabel_->setText("已完成");
+  completionLabel_->setTextFormat(Qt::RichText);
   completionLabel_->setStyleSheet("color:#16a34a;font-weight:600;padding:6px 4px;");
   completionLabel_->hide();
   fileCountLabel_ = new QLabel(this);
@@ -508,49 +546,50 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   actionLayout->setSpacing(6);
   actionLayout->addWidget(encryptButton_);
   actionLayout->addWidget(decryptButton_);
-  actionLayout->addWidget(updateHeaderButton_);
   actionLayout->addWidget(cancelButton_);
   actionLayout->addStretch();
-  auto* progressLayout = new QVBoxLayout;
-  progressLayout->setContentsMargins(0, 0, 0, 0);
-  progressLayout->setSpacing(4);
-  taskStateLabel_ = new QLabel(this);
+  progressPanel_ = new QFrame(this);
+  progressPanel_->setObjectName("fileProgressPanel");
+  progressPanel_->setStyleSheet(
+      "QFrame#fileProgressPanel { background: #f8fafc; border: 1px solid #e2e8f0; "
+      "border-radius: 6px; }"
+      "QLabel { color: #334155; font-size: 12px; }");
+  auto* progressLayout = new QHBoxLayout(progressPanel_);
+  progressLayout->setContentsMargins(10, 6, 10, 6);
+  progressLayout->setSpacing(8);
+  taskStateLabel_ = new QLabel(progressPanel_);
+  taskStateLabel_->setMinimumWidth(72);
   taskStateLabel_->setStyleSheet("color:#2563eb;font-size:12px;font-weight:600;padding:2px 0;");
   taskStateLabel_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
   taskStateLabel_->hide();
-  totalProgress_ = new QProgressBar(this);
+  totalProgress_ = new QProgressBar(progressPanel_);
   totalProgress_->setRange(0, 100);
   totalProgress_->setValue(0);
   totalProgress_->setTextVisible(true);
-  totalProgress_->setFixedWidth(90);
-  totalProgress_->setFixedHeight(22);
+  totalProgress_->setFixedHeight(qMax(8, totalProgress_->fontMetrics().height() * 2 / 3));
+  totalProgress_->setFixedWidth(107);
   totalProgress_->setStyleSheet(
       "QProgressBar { border: none; background: #e2e8f0; border-radius: 4px; "
       "color: #334155; font-size: 11px; text-align: center; }"
       "QProgressBar::chunk { background: #059669; border-radius: 4px; }");
-  totalProgressLabel_ = new QLabel("文件 0/0 · 预计剩余 --:--", this);
-  totalProgressLabel_->setMinimumWidth(260);
+  totalProgressLabel_ = new QLabel("文件 0/0 · 预计剩余 --:--", progressPanel_);
+  totalProgressLabel_->setWordWrap(false);
+  totalProgressLabel_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
   totalProgressLabel_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
   totalProgressLabel_->setToolTip(
       "综合进度取文件进度和数据进度的较低值；剩余时间同时参考字节吞吐和文件吞吐。");
   totalProgressLabel_->setStyleSheet("color:#64748b;font-size:12px;");
   totalProgress_->hide();
   totalProgressLabel_->hide();
-  auto* progressDetails = new QHBoxLayout;
-  progressDetails->setContentsMargins(12, 0, 0, 0);
-  progressDetails->setSpacing(8);
-  progressDetails->addWidget(taskStateLabel_);
-  progressDetails->addWidget(completionLabel_);
-  progressDetails->addWidget(totalProgress_);
-  progressDetails->addWidget(totalProgressLabel_);
-  progressDetails->addStretch();
-  progressLayout->addLayout(progressDetails);
+  progressLayout->addWidget(taskStateLabel_);
+  progressLayout->addWidget(completionLabel_);
+  progressLayout->addWidget(totalProgress_);
+  progressLayout->addWidget(totalProgressLabel_, 1);
+  progressPanel_->hide();
   actionLayout->setContentsMargins(12, 0, 0, 0);
   controlsLayout->addLayout(actionLayout);
-  controlsLayout->addLayout(progressLayout);
   connect(encryptButton_, &QPushButton::clicked, this, &FileWorkspace::startEncrypt);
   connect(decryptButton_, &QPushButton::clicked, this, &FileWorkspace::startDecrypt);
-  connect(updateHeaderButton_, &QPushButton::clicked, this, &FileWorkspace::updateHeaderInfos);
   connect(cancelButton_, &QPushButton::clicked, this, &FileWorkspace::cancel);
 
   auto* tablePage = new QWidget(this);
@@ -558,8 +597,9 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   tablePageLayout->setContentsMargins(0, 0, 0, 0);
   tablePageLayout->setSpacing(4);
   table_ = new QTableWidget(0, 7, tablePage);
-  table_->setItemDelegateForColumn(4, new ProgressBarDelegate(table_));
-  table_->setHorizontalHeaderLabels({"名称", "路径", "大小", "类型", "进度", "状态", "校验"});
+  table_->setIconSize(QSize(table_->fontMetrics().height(), table_->fontMetrics().height()));
+  table_->setItemDelegateForColumn(5, new ProgressBarDelegate(table_));
+  table_->setHorizontalHeaderLabels({"名称", "路径", "大小", "类型", "状态", "进度", "密码文件"});
   table_->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
   auto* horizontalHeader = table_->horizontalHeader();
   horizontalHeader->setTextElideMode(Qt::ElideNone);
@@ -595,9 +635,9 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   table_->setMinimumSize(300, 180);
   table_->setColumnWidth(0, 160);
   table_->setColumnWidth(1, 220);
-  table_->setColumnWidth(2, 70);
+  table_->setColumnWidth(2, 90);
   table_->setColumnWidth(3, 70);
-  table_->setColumnWidth(4, 120);
+  table_->setColumnWidth(4, 90);
   table_->setColumnWidth(5, 120);
   table_->setColumnWidth(6, 150);
   table_->installEventFilter(this);
@@ -617,11 +657,16 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
     else if (selectedAction == copyRowAction)
       copyRowText(index.row());
     else if (selectedAction == openFolderAction) {
-      const int fileIndex = currentPage_ * pageSize_ + index.row();
-      if (fileIndex >= 0 && fileIndex < rowPaths_.size()) {
-        const QString directory = QFileInfo(rowPaths_.at(fileIndex)).absolutePath();
+      const int displayIndex = currentPage_ * pageSize_ + index.row();
+      if (displayIndex >= 0 && displayIndex < displayRows_.size()) {
+        const DisplayRow& row = displayRows_.at(displayIndex);
+        const QString directory = row.isDirectory ? row.path
+            : (row.fileIndices.isEmpty() ? QString()
+               : QFileInfo(rowPaths_.at(row.fileIndices.first())).absolutePath());
+        if (!directory.isEmpty()) {
         if (!QDesktopServices::openUrl(QUrl::fromLocalFile(directory)))
           appendLog(QString("警告：无法打开文件目录：%1").arg(directory));
+        }
       }
     }
   });
@@ -655,11 +700,6 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   connect(pageSizeCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
           this, &FileWorkspace::changePageSize);
 
-  log_ = new QTextEdit(this);
-  log_->setReadOnly(true);
-  log_->setMinimumSize(200, 80);
-  log_->setStyleSheet("background:white;color:#111827;border:1px solid #e2e8f0;");
-
   contentSplitter_ = new QSplitter(Qt::Vertical, this);
   contentSplitter_->setObjectName("fileContentSplitter");
   contentSplitter_->setChildrenCollapsible(false);
@@ -668,10 +708,8 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
       "QSplitter::handle { background: #e2e8f0; }"
       "QSplitter::handle:hover { background: #cbd5e1; }");
   contentSplitter_->addWidget(tablePage);
-  contentSplitter_->addWidget(log_);
-  contentSplitter_->setStretchFactor(0, 3);
-  contentSplitter_->setStretchFactor(1, 1);
-  contentSplitter_->setSizes({420, 120});
+  contentSplitter_->setStretchFactor(0, 1);
+  contentSplitter_->setSizes({420});
   workspaceSplitter_ = new QSplitter(Qt::Vertical, this);
   workspaceSplitter_->setObjectName("workspaceSplitter");
   workspaceSplitter_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -714,6 +752,7 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   workspaceSplitter_->setStretchFactor(1, 1);
   workspaceSplitter_->setSizes({qMax(160, controlsPanel->sizeHint().height()), 400});
   mainLayout->addWidget(workspaceSplitter_, 1);
+  mainLayout->addWidget(progressPanel_);
 
   connect(this, &FileWorkspace::logMessage, this, &FileWorkspace::appendLog);
   connect(this, &FileWorkspace::fileProgressChanged, this, &FileWorkspace::updateFileProgress);
@@ -734,8 +773,9 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
       taskStateLabel_->hide();
       totalProgress_->hide();
       totalProgressLabel_->hide();
+      progressPanel_->show();
       completionLabel_->show();
-      completionLabel_->setText(cancelRequested_.load() ? "头信息更新已停止" : "✓ 头信息更新完成");
+      completionLabel_->setText(cancelRequested_.load() ? "头信息更新已停止" : "头信息更新完成");
       completionLabel_->setStyleSheet(cancelRequested_.load()
           ? "color:#d97706;font-weight:600;padding:6px 4px;"
           : "color:#16a34a;font-weight:600;padding:6px 4px;");
@@ -759,24 +799,26 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
       completionLabel_->setText(lastEncrypt_ ? "加密失败" : "解密失败");
       completionLabel_->setStyleSheet("color:#dc2626;font-weight:600;padding:6px 4px;");
     } else if (!cancelRequested_.load()) {
-      completionLabel_->setText(lastEncrypt_ ? "✓ 加密完成" : "✓ 解密完成");
+      const int checkSize = completionLabel_->fontMetrics().height();
+      completionLabel_->setText(QString("%1 <img src=':/icons/ico/status/check-ok.ico' width='%2' height='%2'>")
+          .arg(lastEncrypt_ ? "加密完成" : "解密完成").arg(checkSize));
       completionLabel_->setStyleSheet("color:#16a34a;font-weight:600;padding:6px 4px;");
     }
     if (!cancelRequested_.load()) QFile::remove(AppPaths::taskProgressPath());
     if (cancelRequested_.load() && !taskFiles_.isEmpty() && taskCompleted_ < taskFiles_.size()) {
       resumeAvailable_ = true;
-      cancelButton_->setText("继续");
+      cancelButton_->setIcon(QIcon(":/icons/ico/controls/continue.ico"));
+      cancelButton_->setToolTip("继续");
       cancelButton_->setEnabled(true);
       cancelButton_->show();
-      totalProgress_->show();
-      totalProgressLabel_->show();
+      progressPanel_->show();
     } else {
       resumeAvailable_ = false;
-      cancelButton_->setText("暂停");
+      cancelButton_->setIcon(QIcon(":/icons/ico/controls/pause.ico"));
+      cancelButton_->setToolTip("暂停");
       cancelButton_->setEnabled(false);
       cancelButton_->hide();
-      totalProgress_->setVisible(taskKind_ == TaskKind::FileCrypto);
-      totalProgressLabel_->show();
+      progressPanel_->setVisible(taskKind_ == TaskKind::FileCrypto);
     }
     if (resumeAvailable_) {
       taskStateLabel_->setText("已暂停");
@@ -837,7 +879,7 @@ void FileWorkspace::updatePasswordSelectionText() {
 void FileWorkspace::loadSettings() {
   QSettings settings;
   workspaceSplitter_->restoreState(settings.value("FileEncryption/WorkspaceSplitterV2").toByteArray());
-  contentSplitter_->restoreState(settings.value("FileEncryption/ContentSplitterV2").toByteArray());
+  contentSplitter_->restoreState(settings.value("FileEncryption/ContentSplitterV3").toByteArray());
   setControlsCollapsed(settings.value("FileEncryption/ControlsCollapsed", false).toBool());
   algorithmCombo_->setCurrentIndex(qBound(0, settings.value("FileEncryption/Algorithm", 0).toInt(), 1));
   QString suffix = settings.value("FileEncryption/Suffix", ".enc2").toString();
@@ -865,7 +907,7 @@ void FileWorkspace::loadSettings() {
 void FileWorkspace::saveSettings() {
   QSettings settings;
   settings.setValue("FileEncryption/WorkspaceSplitterV2", workspaceSplitter_->saveState());
-  settings.setValue("FileEncryption/ContentSplitterV2", contentSplitter_->saveState());
+  settings.setValue("FileEncryption/ContentSplitterV3", contentSplitter_->saveState());
   settings.setValue("FileEncryption/ControlsCollapsed", controlsCollapsed_);
   settings.setValue("FileEncryption/Algorithm", algorithmCombo_->currentIndex());
   settings.setValue("FileEncryption/Suffix", suffixCombo_->currentText().trimmed());
@@ -1029,6 +1071,7 @@ bool FileWorkspace::loadTaskProgress(const QString& filePath) {
 
   paths_ = paths;
   rowPaths_ = files;
+  rebuildDisplayRows();
   encryptedFiles_ = encryptedFiles;
   decryptedFiles_ = decryptedFiles;
   refreshPasswordFileValidation();
@@ -1051,6 +1094,7 @@ bool FileWorkspace::loadTaskProgress(const QString& filePath) {
   updateFileCounts();
   fileCountLabel_->hide();
   if (taskStarted) {
+    progressPanel_->show();
     totalProgress_->show();
     totalProgressLabel_->show();
     qint64 totalBytes = 0;
@@ -1077,8 +1121,7 @@ bool FileWorkspace::loadTaskProgress(const QString& filePath) {
     updateOverallProgress(taskCompleted_, taskFiles_.size(), completedBytes,
         totalBytes, taskElapsedMs_, -1);
   } else {
-    totalProgress_->hide();
-    totalProgressLabel_->hide();
+    progressPanel_->hide();
   }
 
   bool hasFailure = false;
@@ -1090,7 +1133,8 @@ bool FileWorkspace::loadTaskProgress(const QString& filePath) {
   }
   completionLabel_->setVisible(taskStarted && !resumeAvailable_ && !hasFailure);
   if (resumeAvailable_) {
-    cancelButton_->setText("继续");
+    cancelButton_->setIcon(QIcon(":/icons/ico/controls/continue.ico"));
+    cancelButton_->setToolTip("继续");
     cancelButton_->setEnabled(true);
     cancelButton_->show();
   } else if (taskStarted) {
@@ -1133,6 +1177,7 @@ void FileWorkspace::applyPaths(const QStringList& paths) {
   scanLabel_->setAlignment(Qt::AlignCenter);
   scanLabel_->setWordWrap(true);
   scanBar_ = new QProgressBar(scanDialog_);
+  scanBar_->setFixedHeight(qMax(8, scanBar_->fontMetrics().height() * 2 / 3));
   scanBar_->setRange(0, 0);
   scanBar_->setAlignment(Qt::AlignCenter);
   scanBar_->setMinimumWidth(300);
@@ -1176,28 +1221,141 @@ void FileWorkspace::refreshWorkspace() {
   applyPaths({});
 }
 
+void FileWorkspace::rebuildDisplayRows() {
+  displayRows_.clear();
+  QSet<int> assignedFiles;
+  auto appendFileRow = [this, &assignedFiles](int fileIndex) {
+    if (fileIndex < 0 || fileIndex >= rowPaths_.size() || assignedFiles.contains(fileIndex)) return;
+    assignedFiles.insert(fileIndex);
+    displayRows_.append({rowPaths_.at(fileIndex), false, {fileIndex}});
+  };
+  if (paths_.isEmpty()) {
+    for (int index = 0; index < rowPaths_.size(); ++index) appendFileRow(index);
+    return;
+  }
+  for (const QString& root : paths_) {
+    const QFileInfo info(root);
+    if (!info.exists()) continue;
+    if (info.isFile()) {
+      for (int index = 0; index < rowPaths_.size(); ++index) {
+        if (rowPaths_.at(index).compare(info.absoluteFilePath(), Qt::CaseInsensitive) == 0) {
+          appendFileRow(index);
+          break;
+        }
+      }
+      continue;
+    }
+    const QString rootPath = QDir::cleanPath(info.absoluteFilePath());
+    DisplayRow folderRow;
+    folderRow.path = rootPath;
+    folderRow.isDirectory = true;
+    for (int index = 0; index < rowPaths_.size(); ++index) {
+      if (assignedFiles.contains(index)) continue;
+      const QString filePath = QDir::cleanPath(rowPaths_.at(index));
+      if (filePath.startsWith(rootPath + "/", Qt::CaseInsensitive))
+        folderRow.fileIndices.append(index);
+    }
+    for (int fileIndex : folderRow.fileIndices) assignedFiles.insert(fileIndex);
+    displayRows_.append(folderRow);
+  }
+  for (int index = 0; index < rowPaths_.size(); ++index) appendFileRow(index);
+}
+
+int FileWorkspace::displayRowForFile(int fileIndex) const {
+  for (int index = 0; index < displayRows_.size(); ++index) {
+    if (displayRows_.at(index).fileIndices.contains(fileIndex)) return index;
+  }
+  return -1;
+}
+
+int FileWorkspace::displayProgress(int displayIndex) const {
+  if (displayIndex < 0 || displayIndex >= displayRows_.size() || displayRows_.at(displayIndex).fileIndices.isEmpty())
+    return displayIndex >= 0 && displayIndex < displayRows_.size() &&
+        displayRows_.at(displayIndex).isDirectory ? 100 : 0;
+  qint64 total = 0;
+  for (int fileIndex : displayRows_.at(displayIndex).fileIndices)
+    total += fileStates_.value(fileIndex, qMakePair(0, QString("待处理"))).first;
+  return static_cast<int>(total / displayRows_.at(displayIndex).fileIndices.size());
+}
+
+QString FileWorkspace::displayStatus(int displayIndex) const {
+  if (displayIndex < 0 || displayIndex >= displayRows_.size() || displayRows_.at(displayIndex).fileIndices.isEmpty())
+    return "待处理";
+  bool allFinished = true;
+  for (int fileIndex : displayRows_.at(displayIndex).fileIndices) {
+    const QString status = fileStates_.value(fileIndex, qMakePair(0, QString("待处理"))).second;
+    if (status.contains("失败")) return "失败";
+    if (status.contains("已停止")) return "已停止";
+    if (status.contains("处理中")) return "处理中";
+    if (status.isEmpty() || status == "待处理") allFinished = false;
+  }
+  return allFinished ? "已完成" : "待处理";
+}
+
+qint64 FileWorkspace::displaySize(int displayIndex) const {
+  if (displayIndex < 0 || displayIndex >= displayRows_.size()) return 0;
+  const DisplayRow& row = displayRows_.at(displayIndex);
+  if (!row.isDirectory) return QFileInfo(row.path).size();
+  qint64 total = 0;
+  for (int fileIndex : row.fileIndices)
+    total += QFileInfo(rowPaths_.at(fileIndex)).size();
+  return total;
+}
+
+int FileWorkspace::displayEncryptedCount(int displayIndex) const {
+  if (displayIndex < 0 || displayIndex >= displayRows_.size()) return 0;
+  int count = 0;
+  for (int fileIndex : displayRows_.at(displayIndex).fileIndices)
+    if (encryptedFiles_.contains(rowPaths_.at(fileIndex))) ++count;
+  return count;
+}
+
+QString FileWorkspace::displayEncryptionStatus(int displayIndex) const {
+  if (displayIndex < 0 || displayIndex >= displayRows_.size()) return "未加密";
+  const DisplayRow& row = displayRows_.at(displayIndex);
+  const int total = row.fileIndices.size();
+  const int encrypted = displayEncryptedCount(displayIndex);
+  if (total > 0 && encrypted == total) return "已加密";
+  if (encrypted > 0) return "部分加密";
+  return "未加密";
+}
+
+QString FileWorkspace::displayValidation(int displayIndex) const {
+  if (displayIndex < 0 || displayIndex >= displayRows_.size()) return {};
+  const DisplayRow& row = displayRows_.at(displayIndex);
+  if (!row.isDirectory)
+    return encryptedFiles_.contains(row.path) ? "已校验" : QString();
+  const int total = row.fileIndices.size();
+  if (total == 0) return {};
+  const int encrypted = displayEncryptedCount(displayIndex);
+  if (encrypted == total) return "已校验";
+  if (encrypted > 0) return "部分加密";
+  return {};
+}
+
 void FileWorkspace::rebuildTable() {
   updatePager();
-  const int visiblePageSize = kPaginationEnabled ? pageSize_ : qMax(1, rowPaths_.size());
+  const int visiblePageSize = kPaginationEnabled ? pageSize_ : qMax(1, displayRows_.size());
   const int start = currentPage_ * visiblePageSize;
-  const int count = qMax(0, qMin(visiblePageSize, rowPaths_.size() - start));
+  const int count = qMax(0, qMin(visiblePageSize, displayRows_.size() - start));
   table_->setRowCount(count);
   for (int row = 0; row < count; ++row) {
-    const QString path = rowPaths_.at(start + row);
+    const DisplayRow& displayRow = displayRows_.at(start + row);
+    const QString path = displayRow.path;
     const QFileInfo info(path);
-    table_->setItem(row, 0, new QTableWidgetItem(info.fileName()));
+    auto* nameItem = new QTableWidgetItem(info.fileName());
+    nameItem->setIcon(QIcon(info.isDir() ? ":/icons/ico/file-types/folder.ico" : ":/icons/ico/file-types/file.ico"));
+    table_->setItem(row, 0, nameItem);
     table_->setItem(row, 1, new QTableWidgetItem(info.absoluteFilePath()));
     table_->item(row, 0)->setToolTip(info.fileName());
     table_->item(row, 1)->setToolTip(info.absoluteFilePath());
-    table_->setItem(row, 2, new QTableWidgetItem(sizeText(info.size())));
-    const auto state = fileStates_.value(start + row, qMakePair(0, QString("待处理")));
-    const QString completedType = completedTypeText(state.second, lastEncrypt_);
-    const QString typeText = completedType.isEmpty()
-        ? (encryptedFiles_.contains(path) ? "已加密"
-           : (decryptedFiles_.contains(path) ? "已解密" : "文件"))
-        : completedType;
-    table_->setItem(row, 3, new QTableWidgetItem(typeText));
+    table_->setItem(row, 2, new QTableWidgetItem(sizeText(displaySize(start + row))));
+    const QString typeText = displayRow.isDirectory ? "文件夹" : "文件";
+    auto* typeItem = new QTableWidgetItem(typeText);
+    table_->setItem(row, 3, typeItem);
     table_->item(row, 3)->setToolTip(typeText);
+    const QString statusText = displayEncryptionStatus(start + row);
+    const auto state = qMakePair(displayProgress(start + row), statusText);
     table_->setItem(row, 5, new QTableWidgetItem(state.second));
     table_->item(row, 5)->setToolTip(state.second);
     if (state.second == "已匹配密码文件") {
@@ -1216,9 +1374,27 @@ void FileWorkspace::rebuildTable() {
       table_->item(row, 5)->setForeground(QBrush(QColor("#dc2626")));
       table_->item(row, 5)->setBackground(QBrush(QColor("#fef2f2")));
     }
-    const QString validation = fileValidation_.value(start + row);
+    table_->setItem(row, 4, table_->takeItem(row, 5));
+    table_->item(row, 4)->setIcon(fileTypeIcon(statusText));
+    if (statusText == "已加密") {
+      table_->item(row, 4)->setForeground(QBrush(QColor("#059669")));
+      table_->item(row, 4)->setBackground(QBrush(QColor("#ecfdf5")));
+    } else if (statusText == "部分加密") {
+      table_->item(row, 4)->setForeground(QBrush(QColor("#d97706")));
+      table_->item(row, 4)->setBackground(QBrush(QColor("#fffbeb")));
+    }
+    const QString validation = displayValidation(start + row);
     table_->setItem(row, 6, new QTableWidgetItem(validation));
     table_->item(row, 6)->setToolTip(validation);
+    if (!validation.isEmpty())
+      table_->item(row, 6)->setIcon(QIcon(":/icons/ico/file-types/password-key.ico"));
+    if (validation == "已校验") {
+      table_->item(row, 6)->setForeground(QBrush(QColor("#059669")));
+      table_->item(row, 6)->setBackground(QBrush(QColor("#ecfdf5")));
+    } else if (validation == "部分加密") {
+      table_->item(row, 6)->setForeground(QBrush(QColor("#d97706")));
+      table_->item(row, 6)->setBackground(QBrush(QColor("#fffbeb")));
+    }
     if (validation.startsWith("已匹配")) {
       table_->item(row, 6)->setForeground(QBrush(QColor("#059669")));
       table_->item(row, 6)->setBackground(QBrush(QColor("#ecfdf5")));
@@ -1228,7 +1404,7 @@ void FileWorkspace::rebuildTable() {
     }
     auto* progressItem = new QTableWidgetItem;
     progressItem->setData(Qt::UserRole, state.first);
-    table_->setItem(row, 4, progressItem);
+    table_->setItem(row, 5, progressItem);
   }
   QTimer::singleShot(0, this, [this] { fitColumnsToViewport(); });
 }
@@ -1282,6 +1458,7 @@ void FileWorkspace::onScanFinished(const QStringList& files, const QStringList& 
   scanning_ = false;
   if (!scanCanceled_.load()) {
     rowPaths_ = files;
+    rebuildDisplayRows();
     encryptedFiles_.clear();
     decryptedFiles_.clear();
     fileStates_.clear();
@@ -1317,11 +1494,11 @@ void FileWorkspace::updatePager() {
     pagerWidget_->hide();
     return;
   }
-  const int totalPages = qMax(1, (rowPaths_.size() + pageSize_ - 1) / pageSize_);
+  const int totalPages = qMax(1, (displayRows_.size() + pageSize_ - 1) / pageSize_);
   currentPage_ = qBound(0, currentPage_, totalPages - 1);
-  pagerWidget_->setVisible(rowPaths_.size() > pageSize_);
+  pagerWidget_->setVisible(displayRows_.size() > pageSize_);
   pageLabel_->setText(QString("第 %1 / %2 页  共 %3 条")
-      .arg(currentPage_ + 1).arg(totalPages).arg(rowPaths_.size()));
+      .arg(currentPage_ + 1).arg(totalPages).arg(displayRows_.size()));
   previousPageButton_->setEnabled(currentPage_ > 0);
   nextPageButton_->setEnabled(currentPage_ + 1 < totalPages);
 }
@@ -1333,7 +1510,7 @@ void FileWorkspace::previousPage() {
 }
 
 void FileWorkspace::nextPage() {
-  const int totalPages = qMax(1, (rowPaths_.size() + pageSize_ - 1) / pageSize_);
+  const int totalPages = qMax(1, (displayRows_.size() + pageSize_ - 1) / pageSize_);
   if (currentPage_ + 1 >= totalPages) return;
   ++currentPage_;
   rebuildTable();
@@ -1346,7 +1523,7 @@ void FileWorkspace::changePageSize(int index) {
 }
 
 void FileWorkspace::sortByColumn(int column) {
-  if (busy_ || scanning_ || !taskFiles_.isEmpty() || rowPaths_.size() < 2) {
+  if (busy_ || scanning_ || !taskFiles_.isEmpty() || displayRows_.size() < 2) {
     if (busy_ || scanning_ || !taskFiles_.isEmpty())
       appendLog("警告：任务运行或存在未完成任务时暂不支持排序。");
     return;
@@ -1359,49 +1536,60 @@ void FileWorkspace::sortByColumn(int column) {
   sortColumn_ = column;
 
   QList<int> order;
-  for (int index = 0; index < rowPaths_.size(); ++index) order.append(index);
-  auto fileSize = [this](int index) { return QFileInfo(rowPaths_.at(index)).size(); };
-  auto progress = [this](int index) { return fileStates_.value(index).first; };
+  for (int index = 0; index < displayRows_.size(); ++index) order.append(index);
+  auto displayText = [this, column](int index) {
+    const DisplayRow& row = displayRows_.at(index);
+    const QFileInfo info(row.path);
+    if (column == 0) return info.fileName();
+    if (column == 1) return info.absoluteFilePath();
+    if (column == 2) return sizeText(displaySize(index));
+    if (column == 3) return row.isDirectory ? QString("文件夹") : QString("文件");
+    if (column == 4) return displayEncryptionStatus(index);
+    if (column == 5) return QString::number(displayProgress(index));
+    if (column == 6) return displayValidation(index);
+    return QString();
+  };
   auto lessThan = [&](int left, int right) {
-    bool less = false;
-    if (column == 2) {
-      less = fileSize(left) < fileSize(right);
-    } else if (column == 4) {
-      less = progress(left) < progress(right);
-    } else {
-      const QTableWidgetItem* leftItem = table_->item(left, column);
-      const QTableWidgetItem* rightItem = table_->item(right, column);
-      const QString leftText = leftItem ? leftItem->text() : QString();
-      const QString rightText = rightItem ? rightItem->text() : QString();
-      less = leftText.compare(rightText, Qt::CaseInsensitive) < 0;
+    if (column == 0) {
+      const bool leftDirectory = displayRows_.at(left).isDirectory;
+      const bool rightDirectory = displayRows_.at(right).isDirectory;
+      if (leftDirectory != rightDirectory) return leftDirectory;
     }
-    if (!less && left != right) {
-      const bool equal = column == 2 ? fileSize(left) == fileSize(right)
-          : column == 4 ? progress(left) == progress(right)
-                        : table_->item(left, column)->text().compare(
-                            table_->item(right, column)->text(), Qt::CaseInsensitive) == 0;
-      if (equal) less = rowPaths_.at(left).compare(rowPaths_.at(right), Qt::CaseInsensitive) < 0;
-    }
-    return less;
+    if (column == 5 && displayProgress(left) != displayProgress(right))
+      return displayProgress(left) < displayProgress(right);
+    const QString leftText = displayText(left);
+    const QString rightText = displayText(right);
+    if (leftText.compare(rightText, Qt::CaseInsensitive) != 0)
+      return leftText.compare(rightText, Qt::CaseInsensitive) < 0;
+    return displayRows_.at(left).path.compare(displayRows_.at(right).path, Qt::CaseInsensitive) < 0;
   };
   std::stable_sort(order.begin(), order.end(), [&](int left, int right) {
     return sortOrder_ == Qt::AscendingOrder ? lessThan(left, right) : lessThan(right, left);
   });
 
+  QList<DisplayRow> sortedRows;
   QStringList sortedPaths;
   QHash<int, QString> sortedValidation;
   QHash<int, QPair<int, QString>> sortedStates;
   for (int newIndex = 0; newIndex < order.size(); ++newIndex) {
     const int oldIndex = order.at(newIndex);
-    sortedPaths.append(rowPaths_.at(oldIndex));
-    if (fileValidation_.contains(oldIndex))
-      sortedValidation.insert(newIndex, fileValidation_.value(oldIndex));
-    if (fileStates_.contains(oldIndex))
-      sortedStates.insert(newIndex, fileStates_.value(oldIndex));
+    DisplayRow row = displayRows_.at(oldIndex);
+    row.fileIndices.clear();
+    for (int oldFileIndex : displayRows_.at(oldIndex).fileIndices) {
+      const int newFileIndex = sortedPaths.size();
+      sortedPaths.append(rowPaths_.at(oldFileIndex));
+      row.fileIndices.append(newFileIndex);
+      if (fileValidation_.contains(oldFileIndex))
+        sortedValidation.insert(newFileIndex, fileValidation_.value(oldFileIndex));
+      if (fileStates_.contains(oldFileIndex))
+        sortedStates.insert(newFileIndex, fileStates_.value(oldFileIndex));
+    }
+    sortedRows.append(row);
   }
   rowPaths_ = sortedPaths;
   fileValidation_ = sortedValidation;
   fileStates_ = sortedStates;
+  displayRows_ = sortedRows;
   currentPage_ = 0;
   table_->horizontalHeader()->setSortIndicator(column, sortOrder_);
   rebuildTable();
@@ -1552,6 +1740,7 @@ void FileWorkspace::refreshWorkspaceAfterTask() {
     previousStates.insert(rowPaths_.at(index), fileStates_.value(index));
   paths_ = refreshedRoots;
   rowPaths_ = refreshedFiles;
+  rebuildDisplayRows();
   encryptedFiles_.clear();
   decryptedFiles_.clear();
   for (const QString& path : rowPaths_) {
@@ -1582,7 +1771,7 @@ void FileWorkspace::refreshWorkspaceAfterTask() {
 QString FileWorkspace::cellDisplayText(int row, int column) const {
   if (row < 0 || row >= table_->rowCount() || column < 0 || column >= table_->columnCount())
     return {};
-  if (column == 4) {
+  if (column == 5) {
     if (const QTableWidgetItem* item = table_->item(row, column))
       return QString("%1%").arg(item->data(Qt::UserRole).toInt());
   }
@@ -1604,7 +1793,11 @@ void FileWorkspace::copyRowText(int row) {
 }
 
 void FileWorkspace::showEncryptedFileInfo(int row) {
-  const int index = currentPage_ * pageSize_ + row;
+  const int displayIndex = currentPage_ * pageSize_ + row;
+  if (displayIndex < 0 || displayIndex >= displayRows_.size() || displayRows_.at(displayIndex).isDirectory)
+    return;
+  const int index = displayRows_.at(displayIndex).fileIndices.isEmpty()
+      ? -1 : displayRows_.at(displayIndex).fileIndices.first();
   if (index < 0 || index >= rowPaths_.size()) return;
   const QString path = rowPaths_.at(index);
   if (!EncryptTools::CryptoService::isWxEncryptedFile(path)) return;
@@ -1666,7 +1859,11 @@ void FileWorkspace::showEncryptedFileInfo(int row) {
 }
 
 void FileWorkspace::showPasswordFileDetails(int row) {
-  const int index = currentPage_ * pageSize_ + row;
+  const int displayIndex = currentPage_ * pageSize_ + row;
+  if (displayIndex < 0 || displayIndex >= displayRows_.size() || displayRows_.at(displayIndex).isDirectory)
+    return;
+  const int index = displayRows_.at(displayIndex).fileIndices.isEmpty()
+      ? -1 : displayRows_.at(displayIndex).fileIndices.first();
   if (index < 0 || index >= rowPaths_.size()) return;
   const QString path = rowPaths_.at(index);
   const QList<QByteArray> hashes = EncryptTools::CryptoService::passwordFileHashes(path);
@@ -1747,12 +1944,21 @@ bool FileWorkspace::eventFilter(QObject* watched, QEvent* event) {
     const QModelIndex index = table_->indexAt(mouseEvent->pos());
     if (index.isValid()) {
       if (index.column() == 0) {
-        const int fileIndex = currentPage_ * pageSize_ + index.row();
-        if (fileIndex >= 0 && fileIndex < rowPaths_.size() &&
-            EncryptTools::CryptoService::isWxEncryptedFile(rowPaths_.at(fileIndex))) {
-          showEncryptedFileInfo(index.row());
-          event->accept();
-          return true;
+        const int displayIndex = currentPage_ * pageSize_ + index.row();
+        if (displayIndex >= 0 && displayIndex < displayRows_.size()) {
+          const DisplayRow& row = displayRows_.at(displayIndex);
+          if (row.isDirectory) {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(row.path));
+            event->accept();
+            return true;
+          }
+          const int fileIndex = row.fileIndices.isEmpty() ? -1 : row.fileIndices.first();
+          if (fileIndex >= 0 && fileIndex < rowPaths_.size() &&
+              EncryptTools::CryptoService::isWxEncryptedFile(rowPaths_.at(fileIndex))) {
+            showEncryptedFileInfo(index.row());
+            event->accept();
+            return true;
+          }
         }
       }
       if (index.column() == 6)
@@ -1769,12 +1975,13 @@ bool FileWorkspace::eventFilter(QObject* watched, QEvent* event) {
 void FileWorkspace::updateFileProgress(int index, int value) {
   value = qBound(0, value, 100);
   fileStates_[index] = qMakePair(value, fileStates_.value(index, qMakePair(0, QString())).second);
+  const int displayIndex = displayRowForFile(index);
   const int pageStart = currentPage_ * pageSize_;
-  if (index < pageStart || index >= pageStart + table_->rowCount()) return;
-  const int row = index - pageStart;
-  if (QTableWidgetItem* item = table_->item(row, 4)) {
-    item->setData(Qt::UserRole, value);
-    table_->update(table_->model()->index(row, 4));
+  if (displayIndex < pageStart || displayIndex >= pageStart + table_->rowCount()) return;
+  const int row = displayIndex - pageStart;
+  if (QTableWidgetItem* item = table_->item(row, 5)) {
+    item->setData(Qt::UserRole, displayProgress(displayIndex));
+    table_->update(table_->model()->index(row, 5));
   }
 }
 
@@ -1796,23 +2003,42 @@ void FileWorkspace::updateFilePath(int index, const QString& sourcePath,
   else if (hasEncryptionSuffix(outputPath, suffixCombo_->currentText().trimmed()))
     decryptedFiles_.insert(outputPath);
 
+  const int displayIndex = displayRowForFile(index);
+  if (displayIndex >= 0 && !displayRows_[displayIndex].isDirectory)
+    displayRows_[displayIndex].path = outputPath;
   const int pageStart = currentPage_ * pageSize_;
-  if (index >= pageStart && index < pageStart + table_->rowCount()) {
-    const int row = index - pageStart;
+  if (displayIndex >= pageStart && displayIndex < pageStart + table_->rowCount()) {
+    const int row = displayIndex - pageStart;
     const QFileInfo info(outputPath);
-    if (QTableWidgetItem* item = table_->item(row, 0)) {
-      item->setText(info.fileName());
-      item->setToolTip(info.fileName());
-    }
-    if (QTableWidgetItem* item = table_->item(row, 1)) {
-      item->setText(info.absoluteFilePath());
-      item->setToolTip(info.absoluteFilePath());
+    if (!displayRows_[displayIndex].isDirectory) {
+      if (QTableWidgetItem* item = table_->item(row, 0)) {
+        item->setText(info.fileName());
+        item->setToolTip(info.fileName());
+        item->setIcon(QIcon(":/icons/ico/file-types/file.ico"));
+      }
+      if (QTableWidgetItem* item = table_->item(row, 1)) {
+        item->setText(info.absoluteFilePath());
+        item->setToolTip(info.absoluteFilePath());
+      }
     }
     if (QTableWidgetItem* item = table_->item(row, 2))
-      item->setText(sizeText(info.size()));
+      item->setText(sizeText(displaySize(displayIndex)));
     if (QTableWidgetItem* item = table_->item(row, 3)) {
-      const bool outputEncrypted = EncryptTools::CryptoService::isWxEncryptedFile(outputPath);
-      item->setText(outputEncrypted ? "已加密" : "已解密");
+      item->setText(displayRows_[displayIndex].isDirectory ? "文件夹" : "文件");
+      item->setIcon({});
+    }
+    const QString statusText = displayEncryptionStatus(displayIndex);
+    if (QTableWidgetItem* item = table_->item(row, 4)) {
+      item->setText(statusText);
+      item->setToolTip(statusText);
+      item->setIcon(fileTypeIcon(statusText));
+    }
+    const QString validation = displayValidation(displayIndex);
+    if (QTableWidgetItem* item = table_->item(row, 6)) {
+      item->setText(validation);
+      item->setToolTip(validation);
+      item->setIcon(validation.isEmpty() ? QIcon()
+          : QIcon(":/icons/ico/file-types/password-key.ico"));
     }
   }
   updateFileCounts();
@@ -1829,19 +2055,39 @@ void FileWorkspace::updateFileActiveOutput(int index, const QString& outputPath)
 void FileWorkspace::updateFileStatus(int index, const QString& status) {
   fileStates_[index] = qMakePair(fileStates_.value(index, qMakePair(0, QString())).first, status);
   updateFileCounts();
+  const int displayIndex = displayRowForFile(index);
   const int pageStart = currentPage_ * pageSize_;
-  if (index < pageStart || index >= pageStart + table_->rowCount()) return;
-  const int row = index - pageStart;
-  const QString completedType = completedTypeText(status, lastEncrypt_);
+  if (displayIndex < pageStart || displayIndex >= pageStart + table_->rowCount()) return;
+  const int row = displayIndex - pageStart;
+  const QString statusText = displayEncryptionStatus(displayIndex);
+  if (QTableWidgetItem* item = table_->item(row, 4)) {
+    item->setText(statusText);
+    item->setToolTip(statusText);
+    item->setIcon(fileTypeIcon(statusText));
+  }
+  const QString validation = displayValidation(displayIndex);
+  if (QTableWidgetItem* item = table_->item(row, 6)) {
+    item->setText(validation);
+    item->setToolTip(validation);
+    item->setIcon(validation.isEmpty() ? QIcon()
+        : QIcon(":/icons/ico/file-types/password-key.ico"));
+  }
+  if (QTableWidgetItem* item = table_->item(row, 5))
+    item->setData(Qt::UserRole, displayProgress(displayIndex));
+  if (displayIndex < 0) {
+  const bool isDirectory = displayRows_[displayIndex].isDirectory;
+  const QString completedType = isDirectory ? QString() : completedTypeText(status, lastEncrypt_);
   if (!completedType.isEmpty()) {
     if (QTableWidgetItem* item = table_->item(row, 3)) {
       item->setText(completedType);
       item->setToolTip(completedType);
+      item->setIcon(fileTypeIcon(completedType));
     }
   }
   if (QTableWidgetItem* item = table_->item(row, 5)) {
-    item->setText(status);
-    item->setToolTip(status);
+    const QString displayStatusText = isDirectory ? displayStatus(displayIndex) : status;
+    item->setText(displayStatusText);
+    item->setToolTip(displayStatusText);
     if (status == "已匹配密码文件") {
       item->setForeground(QBrush(QColor("#059669")));
       item->setBackground(QBrush(QColor("#ecfdf5")));
@@ -1861,6 +2107,7 @@ void FileWorkspace::updateFileStatus(int index, const QString& status) {
       item->setForeground(QBrush());
       item->setBackground(QBrush());
     }
+  }
   }
 }
 
@@ -1950,15 +2197,42 @@ void FileWorkspace::pastePaths() {
     path = path.trimmed();
     if (path.size() >= 2 && path.startsWith('"') && path.endsWith('"'))
       path = path.mid(1, path.size() - 2);
+    if (path.startsWith("file://", Qt::CaseInsensitive)) {
+      const QUrl url(path);
+      if (url.isLocalFile()) path = url.toLocalFile();
+    }
     if (!path.isEmpty()) paths.append(path);
   }
+  paths.removeDuplicates();
+  if (paths.isEmpty()) {
+    appendLog("剪贴板中没有可识别的文件或路径。");
+    return;
+  }
   if (!paths.isEmpty()) applyPaths(paths);
+}
+
+void FileWorkspace::importFiles() {
+  if (busy_ || scanning_) return;
+  const QStringList files = QFileDialog::getOpenFileNames(
+      this, "导入文件", {}, "所有文件 (*.*)");
+  if (!files.isEmpty()) applyPaths(files);
+}
+
+void FileWorkspace::setShortcuts(const QKeySequence& encrypt, const QKeySequence& decrypt,
+                                 const QKeySequence& import, const QKeySequence& clear,
+                                 const QKeySequence& toggleControls) {
+  encryptShortcut_->setKey(encrypt);
+  decryptShortcut_->setKey(decrypt);
+  importShortcut_->setKey(import);
+  clearShortcut_->setKey(clear);
+  toggleControlsShortcut_->setKey(toggleControls);
 }
 
 void FileWorkspace::clearList() {
   if (busy_) return;
   paths_.clear();
   rowPaths_.clear();
+  displayRows_.clear();
   table_->setRowCount(0);
   resumeAvailable_ = false;
   taskFiles_.clear();
@@ -1970,17 +2244,16 @@ void FileWorkspace::clearList() {
   fileValidation_.clear();
   fileStates_.clear();
   fileActiveOutputs_.clear();
-  log_->clear();
   taskStateLabel_->hide();
   completionLabel_->hide();
   QFile::remove(AppPaths::taskProgressPath());
   updateFileCounts();
   fileCountLabel_->hide();
-  cancelButton_->setText("暂停");
+  cancelButton_->setIcon(QIcon(":/icons/ico/controls/pause.ico"));
+  cancelButton_->setToolTip("暂停");
   cancelButton_->setEnabled(false);
   cancelButton_->hide();
-  totalProgress_->hide();
-  totalProgressLabel_->hide();
+  progressPanel_->hide();
 }
 
 QString FileWorkspace::selectedPasswords(QList<QByteArray>& fingerprints, QStringList& names) const {
@@ -2099,9 +2372,11 @@ void FileWorkspace::setBusy(bool busy) {
   updateHeaderButton_->setEnabled(!busy);
   cancelButton_->setEnabled(busy);
   cancelButton_->setVisible(busy);
-  cancelButton_->setText("暂停");
+  cancelButton_->setIcon(QIcon(":/icons/ico/controls/pause.ico"));
+  cancelButton_->setToolTip("暂停");
   if (busy) {
     taskStateLabel_->setVisible(taskKind_ == TaskKind::FileCrypto);
+    progressPanel_->show();
     totalProgress_->show();
     totalProgressLabel_->show();
   }
@@ -2131,7 +2406,6 @@ void FileWorkspace::setControlsCollapsed(bool collapsed) {
 }
 
 void FileWorkspace::appendLog(const QString& message) {
-  log_->append(message);
   Logger::write(message);
   Logger::writeInternal("[UI] " + message);
 }
@@ -2208,37 +2482,27 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
     if (!resume && encryptedCount > 0) {
       if (unencryptedCount > 0) {
         QDialog dialog(this);
-        dialog.setWindowTitle("确认加密方式");
+        dialog.setWindowTitle("确认加密");
         dialog.setModal(true);
         auto* dialogLayout = new QVBoxLayout(&dialog);
         dialogLayout->setContentsMargins(20, 16, 20, 16);
         dialogLayout->setSpacing(14);
         auto* message = new QLabel(QString(
-            "检测到 %1 个已加密文件、%2 个未加密文件。\n请选择加密方式：")
-            .arg(encryptedCount).arg(unencryptedCount), &dialog);
+            "检测到 %1 个未加密文件。\n点击“确定”后仅加密未加密文件，已加密文件将自动跳过。")
+            .arg(unencryptedCount), &dialog);
         message->setWordWrap(true);
         dialogLayout->addWidget(message);
         auto* buttons = new QHBoxLayout;
         buttons->setSpacing(8);
-        auto* encryptAllButton = new QPushButton("全部加密", &dialog);
-        auto* skipEncryptedButton = new QPushButton("跳过已加密的文件", &dialog);
+        auto* confirmButton = new QPushButton("确定", &dialog);
         auto* cancelButton = new QPushButton("取消", &dialog);
-        buttons->addWidget(encryptAllButton);
-        buttons->addWidget(skipEncryptedButton);
+        buttons->addWidget(confirmButton);
         buttons->addWidget(cancelButton);
         dialogLayout->addLayout(buttons);
-        int choice = 0;
-        connect(encryptAllButton, &QPushButton::clicked, &dialog, [&] {
-          choice = 1;
-          dialog.accept();
-        });
-        connect(skipEncryptedButton, &QPushButton::clicked, &dialog, [&] {
-          choice = 2;
-          dialog.accept();
-        });
+        connect(confirmButton, &QPushButton::clicked, &dialog, &QDialog::accept);
         connect(cancelButton, &QPushButton::clicked, &dialog, &QDialog::reject);
-        if (dialog.exec() != QDialog::Accepted || choice == 0) return;
-        allowEncrypted = choice == 1;
+        if (dialog.exec() != QDialog::Accepted) return;
+        allowEncrypted = false;
       } else {
         appendLog(QString("检测到 %1 个已加密文件，已自动跳过。").arg(encryptedCount));
       }

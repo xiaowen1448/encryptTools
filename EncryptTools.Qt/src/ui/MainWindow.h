@@ -2,6 +2,8 @@
 
 #include <QMainWindow>
 #include <QPoint>
+#include <QHash>
+#include <QKeySequence>
 
 class QEvent;
 class QCloseEvent;
@@ -30,6 +32,9 @@ private slots:
   void managePasswords();
   void showHelp();
   void showAbout();
+  void showShortcutSettings();
+  void loadShortcuts();
+  void applyShortcuts();
   void promptRestoreTask();
 
 private:
@@ -43,6 +48,7 @@ private:
   FileWorkspace* fileWorkspace_;
   ImageWorkspace* imageWorkspace_;
   LogWorkspace* logWorkspace_;
+  QHash<QString, QKeySequence> shortcuts_;
 #ifndef Q_OS_WIN
   Qt::Edges resizeEdges_ = {};
   QPoint resizeStartPosition_;

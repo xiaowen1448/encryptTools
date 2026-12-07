@@ -13,15 +13,17 @@
 
 class QComboBox;
 class QCheckBox;
+class QFrame;
 class QGroupBox;
 class QPushButton;
 class QProgressBar;
 class QLabel;
 class QDialog;
 class QTableWidget;
-class QTextEdit;
 class QSplitter;
 class QToolButton;
+class QShortcut;
+class QKeySequence;
 
 class FileWorkspace : public QWidget {
   Q_OBJECT
@@ -51,6 +53,9 @@ public:
   bool hasPreviewFiles() const;
   bool saveTaskProgress(const QString& filePath) const;
   bool loadTaskProgress(const QString& filePath);
+  void setShortcuts(const QKeySequence& encrypt, const QKeySequence& decrypt,
+                    const QKeySequence& import, const QKeySequence& clear,
+                    const QKeySequence& toggleControls);
 
 protected:
   bool eventFilter(QObject* watched, QEvent* event) override;
@@ -58,6 +63,7 @@ protected:
   void dropEvent(QDropEvent* event) override;
 
 private slots:
+  void importFiles();
   void pastePaths();
   void clearList();
   void refreshWorkspace();
@@ -80,9 +86,23 @@ private slots:
   void sortByColumn(int column);
 
 private:
+  struct DisplayRow {
+    QString path;
+    bool isDirectory = false;
+    QList<int> fileIndices;
+  };
+
   void runTask(bool encrypt, bool resume = false, bool allowEncrypted = false);
   QString selectedPasswords(QList<QByteArray>& fingerprints, QStringList& names) const;
   void rebuildTable();
+  void rebuildDisplayRows();
+  int displayRowForFile(int fileIndex) const;
+  int displayProgress(int displayIndex) const;
+  QString displayStatus(int displayIndex) const;
+  qint64 displaySize(int displayIndex) const;
+  int displayEncryptedCount(int displayIndex) const;
+  QString displayEncryptionStatus(int displayIndex) const;
+  QString displayValidation(int displayIndex) const;
   void appendLog(const QString& message);
   void setBusy(bool busy);
   void updatePager();
@@ -120,23 +140,29 @@ private:
   QPointer<QDialog> passwordDetailsPopup_;
   QLabel* completionLabel_ = nullptr;
   QLabel* fileCountLabel_ = nullptr;
+  QFrame* progressPanel_ = nullptr;
   QLabel* taskStateLabel_ = nullptr;
   QProgressBar* totalProgress_;
   QLabel* totalProgressLabel_;
   QPointer<QDialog> scanDialog_;
   QLabel* scanLabel_ = nullptr;
   QProgressBar* scanBar_ = nullptr;
+  QShortcut* encryptShortcut_ = nullptr;
+  QShortcut* decryptShortcut_ = nullptr;
+  QShortcut* importShortcut_ = nullptr;
+  QShortcut* clearShortcut_ = nullptr;
+  QShortcut* toggleControlsShortcut_ = nullptr;
   QComboBox* pageSizeCombo_ = nullptr;
   QWidget* pagerWidget_ = nullptr;
   QPushButton* previousPageButton_ = nullptr;
   QPushButton* nextPageButton_ = nullptr;
   QLabel* pageLabel_ = nullptr;
   QTableWidget* table_;
-  QTextEdit* log_;
-  QVector<qreal> columnWeights_{160.0, 220.0, 70.0, 70.0, 120.0, 120.0, 150.0};
+  QVector<qreal> columnWeights_{160.0, 220.0, 90.0, 70.0, 90.0, 120.0, 150.0};
   bool fittingColumns_ = false;
   QStringList paths_;
   QStringList rowPaths_;
+  QList<DisplayRow> displayRows_;
   QSet<QString> encryptedFiles_;
   QSet<QString> decryptedFiles_;
   QHash<int, QString> fileValidation_;

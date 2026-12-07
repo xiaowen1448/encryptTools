@@ -9,15 +9,16 @@
 
 class QComboBox;
 class QCheckBox;
-class QLineEdit;
+class QSlider;
 class QPushButton;
 class QTabWidget;
-class QTextEdit;
 class QLabel;
 class QProgressBar;
 class QFrame;
 class QSplitter;
 class QToolButton;
+class QShortcut;
+class QKeySequence;
 class ZoomableImageView;
 
 class ImageWorkspace : public QWidget {
@@ -27,6 +28,7 @@ signals:
   void taskFinished();
   void taskPositionChanged(int nextIndex);
   void imageProgressChanged(int index, int percent);
+  void imagePreviewChanged(int index, const QImage& preview);
   void saveProgressChanged(int completed, int total, const QString& currentPath);
   void saveFinished(int completed, int total);
 
@@ -35,6 +37,9 @@ public:
   ~ImageWorkspace() override;
   void refreshPasswords();
   void requestStop();
+  void setShortcuts(const QKeySequence& encrypt, const QKeySequence& decrypt,
+                    const QKeySequence& import, const QKeySequence& clear,
+                    const QKeySequence& toggleControls);
 
 protected:
   bool eventFilter(QObject* watched, QEvent* event) override;
@@ -44,14 +49,19 @@ protected:
   void dropEvent(QDropEvent* event) override;
 
 private slots:
+  void importFiles();
   void importIcons(bool fromDirectory);
   void encryptImages();
   void decryptImages();
   void saveOutputs();
   void pastePaths();
   void saveImageAs(const QImage& image, const QString& suggestedName,
-                   const ImageEffects::Options* options = nullptr);
+                   const ImageEffects::Options* options = nullptr, int tabIndex = -1,
+                   bool rightSide = true);
   void clearImages();
+  void closeImageTab(int index);
+  void closeOtherImageTabs(int index);
+  void closeAllImageTabs();
 
 private:
   struct ImageTab {
@@ -62,12 +72,15 @@ private:
     ImageEffects::Options options;
     ZoomableImageView* left = nullptr;
     ZoomableImageView* right = nullptr;
+    QString leftSavedPath;
+    QString rightSavedPath;
+    QString rightTempPath;
   };
 
   void addImage(const QString& path);
   void applyPaths(const QStringList& paths);
   void zoomCurrentAtCursor(qreal factor);
-  void refreshPreview(ImageTab& tab);
+  void refreshPreview(int index);
   void refreshIcons();
   void updateIconSelectionState();
   QString selectedPassword() const;
@@ -82,20 +95,24 @@ private:
   QComboBox* passwordCombo_;
   QComboBox* modeCombo_;
   QComboBox* blockCombo_;
-  QComboBox* iconBlockCombo_;
   QComboBox* iconPreviewCombo_;
-  QCheckBox* pixelationCheck_;
-  QCheckBox* overlayCheck_;
+  QPushButton* importIconsButton_;
   QCheckBox* randomizeCheck_;
   QCheckBox* useAllIconsCheck_;
-  QLineEdit* opacityEdit_;
+  QSlider* opacitySlider_;
+  QLabel* opacityLabel_;
+  QLabel* opacityValueLabel_;
   QPushButton* encryptButton_;
   QPushButton* decryptButton_;
   QPushButton* saveButton_;
   QPushButton* cancelButton_;
   QTabWidget* tabs_;
-  QTextEdit* log_;
   QFrame* progressPanel_ = nullptr;
+  QShortcut* encryptShortcut_ = nullptr;
+  QShortcut* decryptShortcut_ = nullptr;
+  QShortcut* importShortcut_ = nullptr;
+  QShortcut* clearShortcut_ = nullptr;
+  QShortcut* toggleControlsShortcut_ = nullptr;
   QLabel* taskStateLabel_ = nullptr;
   QProgressBar* totalProgress_ = nullptr;
   QLabel* totalProgressLabel_ = nullptr;
@@ -111,6 +128,7 @@ private:
   bool resumeAvailable_ = false;
   bool taskRunning_ = false;
   bool savingOutputs_ = false;
+  bool clearRequested_ = false;
   int progressTotal_ = 0;
   bool lastEncrypt_ = false;
   int nextImageIndex_ = 0;

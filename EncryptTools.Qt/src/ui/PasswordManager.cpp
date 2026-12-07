@@ -352,15 +352,15 @@ void PasswordManager::exportSelected() {
   for (QListWidgetItem* item : items) {
     QFile file(item->text());
     if (!file.open(QIODevice::ReadOnly)) continue;
-    const QByteArray data = file.readAll();
+    const QByteArray fileData = file.readAll();
     archive_entry* entry = archive_entry_new();
     const QByteArray entryName = QFileInfo(item->text()).fileName().toUtf8();
     archive_entry_set_pathname_utf8(entry, entryName.constData());
-    archive_entry_set_size(entry, data.size());
+    archive_entry_set_size(entry, fileData.size());
     archive_entry_set_filetype(entry, AE_IFREG);
     archive_entry_set_perm(entry, 0600);
     archive_write_header(writer, entry);
-    archive_write_data(writer, data.constData(), data.size());
+    archive_write_data(writer, fileData.constData(), fileData.size());
     archive_entry_free(entry);
   }
   archive_write_close(writer);

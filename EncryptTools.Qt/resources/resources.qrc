@@ -10,5 +10,15 @@
     <file>icons/chevron-down.svg</file>
     <file>icons/checkbox-checked.svg</file>
     <file>icons/checkbox-unchecked.svg</file>
+    <file>icons/ico/controls/zoom-in.ico</file>
+    <file>icons/ico/controls/zoom-out.ico</file>
+    <file>icons/ico/controls/continue.ico</file>
+    <file>icons/ico/controls/pause.ico</file>
+    <file>icons/ico/file-types/file.ico</file>
+    <file>icons/ico/file-types/folder.ico</file>
+    <file>icons/ico/file-types/password-key.ico</file>
+    <file>icons/ico/status/check-ok.ico</file>
+    <file>icons/ico/status/locked.ico</file>
+    <file>icons/ico/status/unlocked.ico</file>
   </qresource>
 </RCC>

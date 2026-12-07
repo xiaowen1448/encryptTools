@@ -8,6 +8,7 @@ QString dataDirectory();
 QString passwordDirectory();
 QString iconDirectory();
 QString logDirectory();
+QString tempDirectory();
 QString taskProgressPath();
 void ensureDirectories();
 }

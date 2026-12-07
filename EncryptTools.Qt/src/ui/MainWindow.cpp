@@ -13,18 +13,22 @@
 #include <QColor>
 #include <QDesktopServices>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QFont>
 #include <QFrame>
+#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QCursor>
 #include <QIcon>
+#include <QKeySequenceEdit>
 #include <QLabel>
 #include <QListWidget>
 #include <QListWidgetItem>
 #include <QMouseEvent>
+#include <QMessageBox>
 #include <QPalette>
 #include <QPainter>
 #include <QPixmap>
@@ -32,6 +36,7 @@
 #include <QSettings>
 #include <QSplitter>
 #include <QScreen>
+#include <QSet>
 #include <QSizeGrip>
 #include <QStyle>
 #include <QStackedWidget>
@@ -277,11 +282,21 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   aboutButton->setCursor(Qt::PointingHandCursor);
   aboutButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   aboutButton->setMinimumHeight(36);
+  auto* shortcutsButton = new QToolButton(sidebarFooter);
+  shortcutsButton->setText("快捷键设置");
+  shortcutsButton->setIcon(QIcon(":/icons/key.svg"));
+  shortcutsButton->setIconSize(QSize(18, 18));
+  shortcutsButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  shortcutsButton->setCursor(Qt::PointingHandCursor);
+  shortcutsButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+  shortcutsButton->setMinimumHeight(36);
   footerLayout->addWidget(helpButton);
   footerLayout->addWidget(aboutButton);
+  footerLayout->addWidget(shortcutsButton);
   sidebarLayout->addWidget(sidebarFooter);
   connect(helpButton, &QToolButton::clicked, this, &MainWindow::showHelp);
   connect(aboutButton, &QToolButton::clicked, this, &MainWindow::showAbout);
+  connect(shortcutsButton, &QToolButton::clicked, this, &MainWindow::showShortcutSettings);
 
   pages_ = new QStackedWidget(mainSplitter_);
   pages_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -291,6 +306,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   pages_->addWidget(fileWorkspace_);
   pages_->addWidget(imageWorkspace_);
   pages_->addWidget(logWorkspace_);
+  loadShortcuts();
+  applyShortcuts();
 
   mainSplitter_->addWidget(sidebar);
   mainSplitter_->addWidget(pages_);
@@ -594,4 +611,66 @@ void MainWindow::showAbout() {
   fileWorkspace_->postLog(
       "encryptTools 4.5.3\n跨平台安全文件工作台\nQt 6 · OpenSSL · AES-256-GCM\n"
       "支持 Windows、Ubuntu / Linux 与 macOS。");
+}
+
+void MainWindow::loadShortcuts() {
+  QSettings settings;
+  shortcuts_["Encrypt"] = QKeySequence(settings.value("Shortcuts/Encrypt", "Ctrl+A").toString());
+  shortcuts_["Decrypt"] = QKeySequence(settings.value("Shortcuts/Decrypt", "Ctrl+B").toString());
+  shortcuts_["Import"] = QKeySequence(settings.value("Shortcuts/Import", "Ctrl+O").toString());
+  shortcuts_["Clear"] = QKeySequence(settings.value("Shortcuts/Clear", "Ctrl+Shift+W").toString());
+  shortcuts_["ToggleControls"] = QKeySequence(
+      settings.value("Shortcuts/ToggleControls", "Ctrl+Shift+C").toString());
+}
+
+void MainWindow::applyShortcuts() {
+  fileWorkspace_->setShortcuts(shortcuts_.value("Encrypt"), shortcuts_.value("Decrypt"),
+      shortcuts_.value("Import"), shortcuts_.value("Clear"), shortcuts_.value("ToggleControls"));
+  imageWorkspace_->setShortcuts(shortcuts_.value("Encrypt"), shortcuts_.value("Decrypt"),
+      shortcuts_.value("Import"), shortcuts_.value("Clear"), shortcuts_.value("ToggleControls"));
+}
+
+void MainWindow::showShortcutSettings() {
+  QDialog dialog(this);
+  dialog.setWindowTitle("快捷键设置");
+  dialog.setModal(true);
+  auto* layout = new QVBoxLayout(&dialog);
+  layout->setContentsMargins(20, 16, 20, 16);
+  layout->setSpacing(12);
+  auto* form = new QFormLayout;
+  form->setSpacing(10);
+  QHash<QString, QKeySequenceEdit*> editors;
+  const QList<QPair<QString, QString>> actions{
+      {"Encrypt", "加密"}, {"Decrypt", "解密"}, {"Import", "导入文件/图片"},
+      {"Clear", "清空工作区"}, {"ToggleControls", "折叠/展开按钮区"}};
+  for (const auto& action : actions) {
+    auto* editor = new QKeySequenceEdit(shortcuts_.value(action.first), &dialog);
+    editors.insert(action.first, editor);
+    form->addRow(action.second, editor);
+  }
+  layout->addLayout(form);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  layout->addWidget(buttons);
+  connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+    QSet<QString> used;
+    for (const auto& action : actions) {
+      const QKeySequence sequence = editors.value(action.first)->keySequence();
+      if (sequence.isEmpty()) continue;
+      const QString key = sequence.toString(QKeySequence::PortableText);
+      if (used.contains(key)) {
+        QMessageBox::warning(&dialog, "快捷键冲突", "不同功能不能使用相同的快捷键。");
+        return;
+      }
+      used.insert(key);
+    }
+    for (const auto& action : actions)
+      shortcuts_[action.first] = editors.value(action.first)->keySequence();
+    QSettings settings;
+    for (auto it = shortcuts_.begin(); it != shortcuts_.end(); ++it)
+      settings.setValue("Shortcuts/" + it.key(), it.value().toString(QKeySequence::PortableText));
+    applyShortcuts();
+    dialog.accept();
+  });
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  dialog.exec();
 }
