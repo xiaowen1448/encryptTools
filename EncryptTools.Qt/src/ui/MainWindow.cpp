@@ -220,13 +220,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   mainSplitter_ = new QSplitter(Qt::Horizontal, this);
   mainSplitter_->setObjectName("mainSplitter");
   mainSplitter_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-  mainSplitter_->setChildrenCollapsible(false);
+  mainSplitter_->setChildrenCollapsible(true);
   mainSplitter_->setHandleWidth(0);
   centralLayout->addWidget(mainSplitter_, 1);
 
   auto* sidebar = new QWidget(mainSplitter_);
   sidebar->setObjectName("sidebar");
-  sidebar->setMinimumWidth(150);
+  sidebar->setMinimumWidth(0);
   sidebar->setStyleSheet(
       "QWidget#sidebar { background: #ffffff; border: 1px solid #e2e8f0; }");
   QFont sidebarFont = sidebar->font();
@@ -315,7 +315,31 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   mainSplitter_->setStretchFactor(1, 1);
   mainSplitter_->setSizes({180, 520});
   mainSplitter_->restoreState(settings.value("MainWindow/MainSplitterV2").toByteArray());
+  mainSplitter_->setCollapsible(0, true);
+  mainSplitter_->setCollapsible(1, false);
+  expandedSidebarSizes_ = mainSplitter_->sizes();
+  if (expandedSidebarSizes_.isEmpty() || expandedSidebarSizes_.at(0) <= 0)
+    expandedSidebarSizes_ = {180, qMax(0, mainSplitter_->width() - 180)};
+  navigationCollapseButton_ = new QToolButton(central);
+  navigationCollapseButton_->setObjectName("collapseNavigationButton");
+  navigationCollapseButton_->setFixedSize(22, 18);
+  navigationCollapseButton_->setCursor(Qt::PointingHandCursor);
+  navigationCollapseButton_->setArrowType(Qt::LeftArrow);
+  navigationCollapseButton_->setToolTip("隐藏菜单");
+  navigationCollapseButton_->setStyleSheet(
+      "QToolButton { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; }"
+      "QToolButton:hover { background: #cbd5e1; }");
+  connect(navigationCollapseButton_, &QToolButton::clicked, this,
+          &MainWindow::toggleNavigationCollapsed);
+  connect(mainSplitter_, &QSplitter::splitterMoved, this,
+          &MainWindow::updateNavigationButtonPosition);
+  mainSplitter_->installEventFilter(this);
   setCentralWidget(central);
+  navigationCollapseButton_->show();
+  navigationCollapseButton_->raise();
+  if (settings.value("MainWindow/NavigationCollapsed", false).toBool())
+    toggleNavigationCollapsed();
+  QTimer::singleShot(0, this, &MainWindow::updateNavigationButtonPosition);
   statusBar()->setStyleSheet(
       "QStatusBar { background: #f8fafc; color: #64748b; border-top: 1px solid #e2e8f0; }");
   statusBar()->showMessage("就绪");
@@ -330,6 +354,37 @@ MainWindow::~MainWindow() {
 #ifndef Q_OS_WIN
   if (resizeCursorActive_) QApplication::restoreOverrideCursor();
 #endif
+}
+
+void MainWindow::toggleNavigationCollapsed() {
+  if (mainSplitter_->count() < 2) return;
+  QWidget* sidebar = mainSplitter_->widget(0);
+  if (navigationCollapsed_) {
+    navigationCollapsed_ = false;
+    sidebar->setVisible(true);
+    if (!expandedSidebarSizes_.isEmpty()) mainSplitter_->setSizes(expandedSidebarSizes_);
+  } else {
+    const QList<int> currentSizes = mainSplitter_->sizes();
+    if (!currentSizes.isEmpty() && currentSizes.at(0) > 0)
+      expandedSidebarSizes_ = currentSizes;
+    navigationCollapsed_ = true;
+    sidebar->setVisible(false);
+  }
+  navigationCollapseButton_->setArrowType(navigationCollapsed_ ? Qt::RightArrow : Qt::LeftArrow);
+  navigationCollapseButton_->setToolTip(navigationCollapsed_ ? "展开菜单" : "隐藏菜单");
+  QTimer::singleShot(0, this, &MainWindow::updateNavigationButtonPosition);
+}
+
+void MainWindow::updateNavigationButtonPosition() {
+  if (!navigationCollapseButton_ || mainSplitter_->count() < 2) return;
+  QWidget* parent = navigationCollapseButton_->parentWidget();
+  if (!parent) return;
+  const QPoint boundary = mainSplitter_->mapTo(parent, QPoint(mainSplitter_->sizes().at(0), 0));
+  navigationCollapseButton_->move(
+      boundary.x() - (navigationCollapsed_ ? -1 : navigationCollapseButton_->width() / 2),
+      boundary.y() + (mainSplitter_->height() - navigationCollapseButton_->height()) / 2);
+  navigationCollapseButton_->show();
+  navigationCollapseButton_->raise();
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
@@ -394,7 +449,9 @@ void MainWindow::closeEvent(QCloseEvent* event) {
   QSettings settings;
   settings.setValue("MainWindow/Geometry", saveGeometry());
   settings.setValue("MainWindow/Maximized", isMaximized());
-  settings.setValue("MainWindow/MainSplitterV2", mainSplitter_->saveState());
+  if (!navigationCollapsed_)
+    settings.setValue("MainWindow/MainSplitterV2", mainSplitter_->saveState());
+  settings.setValue("MainWindow/NavigationCollapsed", navigationCollapsed_);
   settings.sync();
   fileWorkspace_->saveSettings();
   imageWorkspace_->saveSettings();
@@ -467,6 +524,11 @@ void MainWindow::changeEvent(QEvent* event) {
 #endif
   }
   QMainWindow::changeEvent(event);
+}
+
+void MainWindow::resizeEvent(QResizeEvent* event) {
+  QMainWindow::resizeEvent(event);
+  updateNavigationButtonPosition();
 }
 
 #ifndef Q_OS_WIN

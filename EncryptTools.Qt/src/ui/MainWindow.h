@@ -25,6 +25,7 @@ protected:
   bool eventFilter(QObject* watched, QEvent* event) override;
 #endif
   void changeEvent(QEvent* event) override;
+  void resizeEvent(QResizeEvent* event) override;
   void closeEvent(QCloseEvent* event) override;
 
 private slots:
@@ -35,6 +36,8 @@ private slots:
   void showShortcutSettings();
   void loadShortcuts();
   void applyShortcuts();
+  void toggleNavigationCollapsed();
+  void updateNavigationButtonPosition();
   void promptRestoreTask();
 
 private:
@@ -45,6 +48,9 @@ private:
   QListWidget* navigation_;
   QStackedWidget* pages_;
   QSplitter* mainSplitter_ = nullptr;
+  QToolButton* navigationCollapseButton_ = nullptr;
+  QList<int> expandedSidebarSizes_;
+  bool navigationCollapsed_ = false;
   FileWorkspace* fileWorkspace_;
   ImageWorkspace* imageWorkspace_;
   LogWorkspace* logWorkspace_;

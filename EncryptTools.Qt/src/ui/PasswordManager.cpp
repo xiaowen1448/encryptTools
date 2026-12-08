@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QDir>
+#include <QDateTime>
 #include <QFileDialog>
 #include <QFile>
 #include <QFileInfo>
@@ -11,6 +12,7 @@
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSet>
@@ -339,30 +341,83 @@ void PasswordManager::saveSelected() {
 void PasswordManager::exportSelected() {
   const QList<QListWidgetItem*> items = list_->selectedItems();
   if (items.isEmpty()) { logMessage("警告：请先选择要导出的密码文件。"); return; }
-  const QString destination = QFileDialog::getSaveFileName(this, "导出 ZIP", {}, "ZIP (*.zip)");
+  const QString directory = QFileDialog::getExistingDirectory(
+      this, "选择导出目录", {}, QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
+  if (directory.isEmpty()) return;
+  const QString defaultName = QString("密码文件_%1.zip")
+      .arg(QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss"));
+  QString destination = QDir(directory).filePath(defaultName);
+  destination = QFileDialog::getSaveFileName(this, "保存 ZIP 文件", destination, "ZIP (*.zip)");
   if (destination.isEmpty()) return;
+  if (QFileInfo(destination).absolutePath().compare(QDir(directory).absolutePath(),
+                                                    Qt::CaseInsensitive) != 0) {
+    logMessage("警告：ZIP 文件必须保存在所选导出目录中。");
+    return;
+  }
+  if (!destination.endsWith(".zip", Qt::CaseInsensitive)) destination += ".zip";
+  if (QFileInfo::exists(destination)) {
+    const auto answer = QMessageBox::question(
+        this, "覆盖 ZIP 文件", QString("文件已存在，是否覆盖？\n%1").arg(destination),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if (answer != QMessageBox::Yes) return;
+  }
+
   archive* writer = archive_write_new();
+  if (!writer) { logMessage("警告：无法创建 ZIP 写入器。"); return; }
   archive_write_add_filter_none(writer);
   archive_write_set_format_zip(writer);
   if (archive_write_open_filename(writer, destination.toUtf8().constData()) != ARCHIVE_OK) {
     archive_write_free(writer);
-    logMessage("警告：无法创建 ZIP 文件。");
+    logMessage("警告：无法创建 ZIP 文件：" + destination);
     return;
   }
+  QStringList failures;
+  bool writeFailed = false;
   for (QListWidgetItem* item : items) {
     QFile file(item->text());
-    if (!file.open(QIODevice::ReadOnly)) continue;
+    if (!file.open(QIODevice::ReadOnly)) {
+      failures.append(item->text() + "：" + file.errorString());
+      continue;
+    }
     const QByteArray fileData = file.readAll();
+    if (file.error() != QFileDevice::NoError) {
+      failures.append(item->text() + "：" + file.errorString());
+      continue;
+    }
     archive_entry* entry = archive_entry_new();
     const QByteArray entryName = QFileInfo(item->text()).fileName().toUtf8();
     archive_entry_set_pathname_utf8(entry, entryName.constData());
     archive_entry_set_size(entry, fileData.size());
     archive_entry_set_filetype(entry, AE_IFREG);
     archive_entry_set_perm(entry, 0600);
-    archive_write_header(writer, entry);
-    archive_write_data(writer, fileData.constData(), fileData.size());
+    if (archive_write_header(writer, entry) != ARCHIVE_OK) {
+      failures.append(item->text() + "：" + QString::fromUtf8(archive_error_string(writer)));
+      writeFailed = true;
+    } else if (archive_write_data(writer, fileData.constData(), fileData.size()) !=
+               static_cast<la_ssize_t>(fileData.size())) {
+      failures.append(item->text() + "：" + QString::fromUtf8(archive_error_string(writer)));
+      writeFailed = true;
+    }
     archive_entry_free(entry);
   }
-  archive_write_close(writer);
+  const int closeStatus = archive_write_close(writer);
+  const QString archiveError = QString::fromUtf8(archive_error_string(writer));
   archive_write_free(writer);
+  if (closeStatus != ARCHIVE_OK) {
+    QFile::remove(destination);
+    logMessage("警告：ZIP 文件写入失败：" + archiveError);
+    return;
+  }
+  if (writeFailed) {
+    logMessage(QString("警告：ZIP 文件包含失败项，请重新导出：%1\n%2")
+        .arg(destination, failures.join("\n")));
+    return;
+  }
+  if (!failures.isEmpty()) {
+    logMessage(QString("警告：ZIP 包已生成，但以下文件导出失败：%1\n%2")
+        .arg(destination, failures.join("\n")));
+    return;
+  }
+  logMessage(QString("已将 %1 个密码文件导出为 ZIP：%2")
+      .arg(items.size()).arg(destination));
 }

@@ -121,7 +121,7 @@ public:
 
   void resetView() {
     if (image_.isNull()) return;
-    scale_ = initialScale_ > 0 ? initialScale_ : fitScale();
+    scale_ = fitScale();
     baseScale_ = scale_;
     initialScale_ = scale_;
     fitToView_ = false;
@@ -132,17 +132,6 @@ public:
 
   qreal initialScale() const { return initialScale_ > 0 ? initialScale_ : fitScale(); }
   bool hasImage() const { return !image_.isNull(); }
-
-  void setDisplayScale(qreal scale) {
-    if (image_.isNull()) return;
-    scale_ = clampedScale(scale);
-    baseScale_ = scale_;
-    initialScale_ = scale_;
-    fitToView_ = false;
-    updateWidgetSize();
-    centerView();
-    showZoomLabel();
-  }
 
   void setResetViewHandler(std::function<void()> handler) {
     resetViewHandler_ = std::move(handler);
@@ -1809,15 +1798,8 @@ void ImageWorkspace::resetImageViews(int index) {
   if (index < 0 || index >= images_.size()) return;
   ZoomableImageView* left = images_[index].left;
   ZoomableImageView* right = images_[index].right;
-  qreal commonScale = 0.0;
-  if (left && left->hasImage()) commonScale = left->initialScale();
-  if (right && right->hasImage()) {
-    const qreal rightScale = right->initialScale();
-    commonScale = commonScale > 0 ? qMin(commonScale, rightScale) : rightScale;
-  }
-  if (commonScale <= 0) return;
-  if (left) left->setDisplayScale(commonScale);
-  if (right) right->setDisplayScale(commonScale);
+  if (left) left->resetView();
+  if (right) right->resetView();
 }
 
 void ImageWorkspace::refreshPreview(int index) {
