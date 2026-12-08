@@ -1199,15 +1199,18 @@ void FileWorkspace::applyPaths(const QStringList& paths) {
   scanDialog_->setWindowTitle("加载文件");
   scanDialog_->setWindowModality(Qt::ApplicationModal);
   scanDialog_->setWindowOpacity(0.95);
-  scanDialog_->resize(760, 180);
+  scanDialog_->resize(560, 180);
   auto* scanLayout = new QVBoxLayout(scanDialog_);
   scanLayout->setContentsMargins(20, 16, 20, 16);
   scanLayout->setSpacing(10);
-  scanLabel_ = new QLabel("正在扫描文件并检测加密类型…", scanDialog_);
+  scanLabel_ = new QLabel(scanDialog_);
   scanLabel_->setAlignment(Qt::AlignCenter);
   scanLabel_->setWordWrap(true);
-  scanLabel_->setTextFormat(Qt::PlainText);
-  scanLabel_->setMinimumWidth(680);
+  scanLabel_->setTextFormat(Qt::RichText);
+  scanLabel_->setMinimumWidth(500);
+  scanLabel_->setText(
+      "<div style='font-size:15px;font-weight:700;color:#0f172a;'>"
+      "正在扫描文件并检测加密类型…</div>");
   scanBar_ = new QProgressBar(scanDialog_);
   scanBar_->setFixedHeight(qMax(8, scanBar_->fontMetrics().height() * 2 / 3));
   scanBar_->setRange(0, 0);
@@ -1454,8 +1457,11 @@ void FileWorkspace::onScanProgress(int scanned, int total, const QString& curren
   if (scanDialog_.isNull()) return;
   scanBar_->setRange(0, total);
   scanBar_->setValue(scanned);
-  scanLabel_->setText(QString("正在扫描文件并检测加密类型…\n%1\n%2/%3")
-      .arg(currentPath).arg(scanned).arg(total));
+  scanLabel_->setText(QString(
+      "<div style='font-size:15px;font-weight:700;color:#0f172a;'>"
+      "正在扫描文件并检测加密类型…</div>"
+      "<div style='margin-top:6px;'>%1<br/>%2/%3</div>")
+      .arg(currentPath.toHtmlEscaped()).arg(scanned).arg(total));
 }
 
 void FileWorkspace::refreshPasswordFileValidation() {
