@@ -153,12 +153,61 @@ QString completedTypeText(const QString& status, bool encrypt) {
 }
 
 QIcon fileTypeIcon(const QString& typeText) {
-  if (typeText.contains("已加密") || typeText.contains("部分加密"))
+  if (typeText.contains("已加密") || typeText.contains("旧版") || typeText.contains("已更新"))
     return QIcon(":/icons/ico/status/locked.ico");
   if (typeText.contains("未加密") || typeText.contains("已解密"))
     return QIcon(":/icons/ico/status/unlocked.ico");
   return {};
 }
+
+QIcon mixedEncryptionIcon() {
+  QPixmap combined(32, 16);
+  combined.fill(Qt::transparent);
+  QPainter painter(&combined);
+  const QPixmap locked = QIcon(":/icons/ico/status/locked.ico").pixmap(16, 16);
+  const QPixmap unlocked = QIcon(":/icons/ico/status/unlocked.ico").pixmap(16, 16);
+  painter.drawPixmap(0, 0, locked);
+  painter.drawPixmap(16, 0, unlocked);
+  return QIcon(combined);
+}
+
+constexpr int MixedEncryptionRole = Qt::UserRole + 2;
+
+class EncryptionStatusDelegate : public QStyledItemDelegate {
+public:
+  using QStyledItemDelegate::QStyledItemDelegate;
+
+  void paint(QPainter* painter, const QStyleOptionViewItem& option,
+             const QModelIndex& index) const override {
+    if (!index.data(MixedEncryptionRole).toBool()) {
+      QStyledItemDelegate::paint(painter, option, index);
+      return;
+    }
+    painter->save();
+    painter->fillRect(option.rect, option.backgroundBrush);
+    if (option.state & QStyle::State_Selected)
+      painter->fillRect(option.rect, option.palette.highlight());
+
+    const int iconSize = option.fontMetrics.height();
+    const QPixmap locked = QIcon(":/icons/ico/status/locked.ico").pixmap(iconSize, iconSize);
+    const QPixmap unlocked = QIcon(":/icons/ico/status/unlocked.ico").pixmap(iconSize, iconSize);
+    const int left = option.rect.left() + 4;
+    const int top = option.rect.top() + (option.rect.height() - iconSize) / 2;
+    painter->save();
+    painter->drawPixmap(left, top, locked);
+    painter->drawPixmap(left + iconSize + 2, top, unlocked);
+    const QRect textRect(left + iconSize * 2 + 6, option.rect.top(),
+                         qMax(0, option.rect.right() - left - iconSize * 2 - 6),
+                         option.rect.height());
+    const QPalette::ColorRole role = option.state & QStyle::State_Selected
+        ? QPalette::HighlightedText : QPalette::Text;
+    painter->setPen(option.palette.color(role));
+    painter->drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter,
+        option.fontMetrics.elidedText(index.data().toString(), Qt::ElideRight, textRect.width()));
+    painter->restore();
+    painter->restore();
+  }
+};
 
 bool hasEncryptionSuffix(const QString& path, const QString& suffix) {
   const QString fileName = QFileInfo(path).fileName();
@@ -609,6 +658,7 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   table_ = new QTableWidget(0, 7, tablePage);
   table_->setIconSize(QSize(table_->fontMetrics().height(), table_->fontMetrics().height()));
   table_->setItemDelegateForColumn(5, new ProgressBarDelegate(table_));
+  table_->setItemDelegateForColumn(4, new EncryptionStatusDelegate(table_));
   table_->setHorizontalHeaderLabels({"名称", "路径", "大小", "类型", "状态", "进度", "密码文件"});
   table_->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
   auto* horizontalHeader = table_->horizontalHeader();
@@ -655,6 +705,7 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   table_->installEventFilter(this);
   table_->viewport()->installEventFilter(this);
   horizontalHeader->viewport()->installEventFilter(this);
+  connect(table_, &QTableWidget::doubleClicked, this, &FileWorkspace::onFileDoubleClicked);
   connect(table_, &QWidget::customContextMenuRequested, this, [this](const QPoint& position) {
     const QModelIndex index = table_->indexAt(position);
     if (!index.isValid()) return;
@@ -864,6 +915,7 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
 }
 
 void FileWorkspace::refreshPasswords() {
+  passwordIndex_ = PasswordService::fingerprintIndex();
   const QStringList availableFiles = PasswordService::listFiles();
   for (int index = selectedPasswordPaths_.size() - 1; index >= 0; --index) {
     const QString selected = QDir::cleanPath(selectedPasswordPaths_.at(index));
@@ -1349,6 +1401,7 @@ QString FileWorkspace::displayEncryptionStatus(int displayIndex) const {
   const DisplayRow& row = displayRows_.at(displayIndex);
   const int total = row.fileIndices.size();
   const int encrypted = displayEncryptedCount(displayIndex);
+  if (encrypted > 0 && encrypted < total) return "部分加密";
   bool hasLegacy = false;
   bool hasUpdated = false;
   for (int fileIndex : row.fileIndices) {
@@ -1357,24 +1410,44 @@ QString FileWorkspace::displayEncryptionStatus(int displayIndex) const {
     if (updatedHeaderFiles_.contains(path)) hasUpdated = true;
     else if (EncryptTools::CryptoService::headerVersion(path) < 10) hasLegacy = true;
   }
-  if (hasLegacy) return "旧版";
+  if (hasLegacy) return "旧版加密";
   if (hasUpdated) return "已更新";
   if (total > 0 && encrypted == total) return "已加密";
-  if (encrypted > 0) return "部分加密";
   return "未加密";
+}
+
+QIcon FileWorkspace::displayEncryptionIcon(int displayIndex) const {
+  if (displayIndex < 0 || displayIndex >= displayRows_.size()) return {};
+  const int encrypted = displayEncryptedCount(displayIndex);
+  const int total = displayRows_.at(displayIndex).fileIndices.size();
+  if (encrypted > 0 && encrypted < total) return mixedEncryptionIcon();
+  return fileTypeIcon(displayEncryptionStatus(displayIndex));
+}
+
+bool FileWorkspace::displayEncryptionMixed(int displayIndex) const {
+  if (displayIndex < 0 || displayIndex >= displayRows_.size()) return false;
+  const int encrypted = displayEncryptedCount(displayIndex);
+  const int total = displayRows_.at(displayIndex).fileIndices.size();
+  return encrypted > 0 && encrypted < total;
 }
 
 QString FileWorkspace::displayValidation(int displayIndex) const {
   if (displayIndex < 0 || displayIndex >= displayRows_.size()) return {};
   const DisplayRow& row = displayRows_.at(displayIndex);
-  if (!row.isDirectory)
-    return encryptedFiles_.contains(row.path) ? "已校验" : QString();
+  if (!row.isDirectory) {
+    if (!encryptedFiles_.contains(row.path)) return {};
+    const int fileIndex = row.fileIndices.isEmpty() ? -1 : row.fileIndices.first();
+    const QString validation = fileValidation_.value(fileIndex);
+    return validation.startsWith("缺失") ? "缺失密码文件" : "已校验";
+  }
   const int total = row.fileIndices.size();
   if (total == 0) return {};
   const int encrypted = displayEncryptedCount(displayIndex);
-  if (encrypted == total) return "已校验";
-  if (encrypted > 0) return "部分加密";
-  return {};
+  if (encrypted == 0) return {};
+  for (int fileIndex : row.fileIndices) {
+    if (fileValidation_.value(fileIndex).startsWith("缺失")) return "缺失密码文件";
+  }
+  return "已校验";
 }
 
 void FileWorkspace::rebuildTable() {
@@ -1419,7 +1492,9 @@ void FileWorkspace::rebuildTable() {
       table_->item(row, 5)->setBackground(QBrush(QColor("#fef2f2")));
     }
     table_->setItem(row, 4, table_->takeItem(row, 5));
-    table_->item(row, 4)->setIcon(fileTypeIcon(statusText));
+    const bool mixed = displayEncryptionMixed(start + row);
+    table_->item(row, 4)->setIcon(mixed ? QIcon() : displayEncryptionIcon(start + row));
+    table_->item(row, 4)->setData(MixedEncryptionRole, mixed);
     if (statusText == "已加密") {
       table_->item(row, 4)->setForeground(QBrush(QColor("#059669")));
       table_->item(row, 4)->setBackground(QBrush(QColor("#ecfdf5")));
@@ -1466,7 +1541,7 @@ void FileWorkspace::onScanProgress(int scanned, int total, const QString& curren
 
 void FileWorkspace::refreshPasswordFileValidation() {
   fileValidation_.clear();
-  const QHash<QByteArray, QString> passwordIndex = PasswordService::fingerprintIndex();
+  const QHash<QByteArray, QString> passwordIndex = passwordIndex_;
   int matchedPasswordFiles = 0;
   int missingPasswordFiles = 0;
   for (int index = 0; index < rowPaths_.size(); ++index) {
@@ -1917,7 +1992,7 @@ void FileWorkspace::showFileDetails(int row) {
 
   const QList<QList<QByteArray>> layers = EncryptTools::CryptoService::passwordFileLayers(path);
   const QList<QString> storedNames = EncryptTools::CryptoService::passwordFileNames(path);
-  const QHash<QByteArray, QString> passwordIndex = PasswordService::fingerprintIndex();
+  const QHash<QByteArray, QString> passwordIndex = passwordIndex_;
   const QDateTime encryptedAt = EncryptTools::CryptoService::encryptionTime(path);
   const EncryptTools::Algorithm algorithm = EncryptTools::CryptoService::algorithm(path);
   const int keySizeBits = EncryptTools::CryptoService::keySizeBits(path);
@@ -1984,21 +2059,99 @@ void FileWorkspace::showFileDetails(int row) {
 
 void FileWorkspace::showPasswordFileDetails(int row) {
   const int displayIndex = currentPage_ * pageSize_ + row;
-  if (displayIndex < 0 || displayIndex >= displayRows_.size() || displayRows_.at(displayIndex).isDirectory)
+  if (displayIndex < 0 || displayIndex >= displayRows_.size())
     return;
+  const DisplayRow& displayRow = displayRows_.at(displayIndex);
+  auto showPopup = [this](const QStringList& lines) -> QLabel* {
+    if (passwordDetailsPopup_) passwordDetailsPopup_->deleteLater();
+    auto* dialog = new QDialog(this);
+    passwordDetailsPopup_ = dialog;
+    dialog->setWindowFlags(Qt::Popup | Qt::FramelessWindowHint);
+    dialog->setAttribute(Qt::WA_ShowWithoutActivating);
+    auto* layout = new QVBoxLayout(dialog);
+    layout->setContentsMargins(8, 6, 8, 6);
+    auto* label = new QLabel(lines.join("\n\n"), dialog);
+    label->setWordWrap(true);
+    label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    label->setMinimumWidth(420);
+    label->setStyleSheet(
+        "background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;"
+        "border-radius:4px;padding:6px 8px;");
+    layout->addWidget(label);
+    dialog->installEventFilter(this);
+    dialog->adjustSize();
+    const QRect bounds = window()->frameGeometry();
+    const QPoint desired = QCursor::pos() + QPoint(12, 12);
+    const int maxX = qMax(bounds.left() + 4,
+        bounds.right() - dialog->width() - 4);
+    const int maxY = qMax(bounds.top() + 4,
+        bounds.bottom() - dialog->height() - 4);
+    dialog->move(qBound(bounds.left() + 4, desired.x(), maxX),
+                 qBound(bounds.top() + 4, desired.y(), maxY));
+    dialog->show();
+    return label;
+  };
+
+  if (displayRow.isDirectory) {
+    const QHash<QByteArray, QString> passwordIndex = passwordIndex_;
+    QStringList encryptedPaths;
+    for (int fileIndex : displayRow.fileIndices) {
+      const QString& filePath = rowPaths_.at(fileIndex);
+      if (encryptedFiles_.contains(filePath)) encryptedPaths.append(filePath);
+    }
+    const QString folderName = QFileInfo(displayRow.path).fileName();
+    QPointer<QLabel> loadingLabel = showPopup(
+        {QString("文件夹：%1").arg(folderName), "正在加载密码文件信息…"});
+    QThreadPool::globalInstance()->start(
+        [this, encryptedPaths, folderName, passwordIndex, loadingLabel] {
+    QSet<QByteArray> seenHashes;
+    QStringList lines;
+    lines.append(QString("文件夹：%1").arg(folderName));
+    for (const QString& filePath : encryptedPaths) {
+      const QList<QByteArray> hashes = EncryptTools::CryptoService::passwordFileHashes(filePath);
+      const QList<QString> storedNames = EncryptTools::CryptoService::passwordFileNames(filePath);
+      for (int hashIndex = 0; hashIndex < hashes.size(); ++hashIndex) {
+        const QByteArray& hash = hashes.at(hashIndex);
+        if (seenHashes.contains(hash)) continue;
+        seenHashes.insert(hash);
+        const QString passwordPath = passwordIndex.value(hash);
+        if (!passwordPath.isEmpty()) {
+          lines.append(QString("%1 [已校验]\nSHA-256：%2")
+              .arg(QFileInfo(passwordPath).fileName(), QString::fromLatin1(hash.toHex())));
+        } else {
+          QString storedName = storedNames.value(hashIndex);
+          if (storedName.isEmpty()) storedName = PasswordService::knownPasswordName(hash);
+          const QString displayName = storedName.isEmpty() ? "未知名称（旧版文件未记录）" : storedName;
+          lines.append(QString("%1 [缺失]\nSHA-256：%2")
+              .arg(displayName, QString::fromLatin1(hash.toHex())));
+        }
+      }
+    }
+    if (seenHashes.isEmpty()) lines.append("该文件夹没有可显示的密码文件信息。");
+    QMetaObject::invokeMethod(this, [this, lines, loadingLabel] {
+      if (!loadingLabel) return;
+      loadingLabel->setText(lines.join("\n\n"));
+      if (auto* dialog = qobject_cast<QDialog*>(loadingLabel->parentWidget()))
+        dialog->adjustSize();
+    }, Qt::QueuedConnection);
+    });
+    return;
+  }
+
   const int index = displayRows_.at(displayIndex).fileIndices.isEmpty()
       ? -1 : displayRows_.at(displayIndex).fileIndices.first();
   if (index < 0 || index >= rowPaths_.size()) return;
   const QString path = rowPaths_.at(index);
   const QList<QByteArray> hashes = EncryptTools::CryptoService::passwordFileHashes(path);
   const QList<QString> storedNames = EncryptTools::CryptoService::passwordFileNames(path);
-  const QHash<QByteArray, QString> passwordIndex = PasswordService::fingerprintIndex();
+  const QHash<QByteArray, QString> passwordIndex = passwordIndex_;
   QStringList lines;
   for (int hashIndex = 0; hashIndex < hashes.size(); ++hashIndex) {
     const QByteArray& hash = hashes.at(hashIndex);
     const QString passwordPath = passwordIndex.value(hash);
     if (!passwordPath.isEmpty()) {
-      lines.append(QFileInfo(passwordPath).fileName());
+      lines.append(QString("%1 [已校验]\nSHA-256：%2")
+          .arg(QFileInfo(passwordPath).fileName(), QString::fromLatin1(hash.toHex())));
     } else {
       QString storedName = storedNames.value(hashIndex);
       if (storedName.isEmpty()) storedName = PasswordService::knownPasswordName(hash);
@@ -2014,29 +2167,19 @@ void FileWorkspace::showPasswordFileDetails(int row) {
         .arg(QFileInfo(path).fileName()));
   }
 
-  if (passwordDetailsPopup_) passwordDetailsPopup_->deleteLater();
-  auto* dialog = new QDialog(this);
-  passwordDetailsPopup_ = dialog;
-  dialog->setWindowFlags(Qt::ToolTip | Qt::FramelessWindowHint);
-  dialog->setAttribute(Qt::WA_ShowWithoutActivating);
-  auto* layout = new QVBoxLayout(dialog);
-  layout->setContentsMargins(8, 6, 8, 6);
-  auto* label = new QLabel(lines.join("\n\n"), dialog);
-  label->setStyleSheet(
-      "background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;"
-      "border-radius:4px;padding:6px 8px;");
-  layout->addWidget(label);
-  dialog->installEventFilter(this);
-  dialog->adjustSize();
-  const QRect bounds = window()->frameGeometry();
-  const QPoint desired = QCursor::pos() + QPoint(12, 12);
-  const int maxX = qMax(bounds.left() + 4,
-      bounds.right() - dialog->width() - 4);
-  const int maxY = qMax(bounds.top() + 4,
-      bounds.bottom() - dialog->height() - 4);
-  dialog->move(qBound(bounds.left() + 4, desired.x(), maxX),
-               qBound(bounds.top() + 4, desired.y(), maxY));
-  dialog->show();
+  showPopup(lines);
+}
+
+void FileWorkspace::onFileDoubleClicked(const QModelIndex& index) {
+  if (!index.isValid()) return;
+  if (index.column() == 0) {
+    showFileDetails(index.row());
+    return;
+  }
+  if (index.column() == 6)
+    showPasswordFileDetails(index.row());
+  else
+    copyCellText(index.row(), index.column());
 }
 
 bool FileWorkspace::eventFilter(QObject* watched, QEvent* event) {
@@ -2050,11 +2193,6 @@ bool FileWorkspace::eventFilter(QObject* watched, QEvent* event) {
                           buttonY);
     collapseButton_->raise();
   }
-  if (passwordDetailsPopup_ && watched == passwordDetailsPopup_.data() &&
-      event->type() == QEvent::Leave) {
-    if (passwordDetailsPopup_) passwordDetailsPopup_->deleteLater();
-    return true;
-  }
   if ((watched == table_ || watched == table_->viewport()) && event->type() == QEvent::Resize)
     QTimer::singleShot(0, this, [this] { fitColumnsToViewport(); });
   if (watched == table_->horizontalHeader()->viewport() &&
@@ -2062,26 +2200,6 @@ bool FileWorkspace::eventFilter(QObject* watched, QEvent* event) {
     const auto* mouseEvent = static_cast<QMouseEvent*>(event);
     if (mouseEvent->button() == Qt::LeftButton)
       QTimer::singleShot(0, this, [this] { fitColumnsToViewport(); });
-  }
-  if (watched == table_->viewport() && event->type() == QEvent::MouseButtonDblClick) {
-    const auto* mouseEvent = static_cast<QMouseEvent*>(event);
-    const QModelIndex index = table_->indexAt(mouseEvent->pos());
-    if (index.isValid()) {
-      if (index.column() == 0) {
-        const int displayIndex = currentPage_ * pageSize_ + index.row();
-        if (displayIndex >= 0 && displayIndex < displayRows_.size()) {
-          showFileDetails(index.row());
-          event->accept();
-          return true;
-        }
-      }
-      if (index.column() == 6)
-        showPasswordFileDetails(index.row());
-      else
-        copyCellText(index.row(), index.column());
-      event->accept();
-      return true;
-    }
   }
   return QWidget::eventFilter(watched, event);
 }
@@ -2145,7 +2263,9 @@ void FileWorkspace::updateFilePath(int index, const QString& sourcePath,
     if (QTableWidgetItem* item = table_->item(row, 4)) {
       item->setText(statusText);
       item->setToolTip(statusText);
-      item->setIcon(fileTypeIcon(statusText));
+      const bool mixed = displayEncryptionMixed(displayIndex);
+      item->setIcon(mixed ? QIcon() : displayEncryptionIcon(displayIndex));
+      item->setData(MixedEncryptionRole, mixed);
     }
     const QString validation = displayValidation(displayIndex);
     if (QTableWidgetItem* item = table_->item(row, 6)) {
@@ -2180,7 +2300,9 @@ void FileWorkspace::updateFileStatus(int index, const QString& status) {
   if (QTableWidgetItem* item = table_->item(row, 4)) {
     item->setText(statusText);
     item->setToolTip(statusText);
-    item->setIcon(fileTypeIcon(statusText));
+    const bool mixed = displayEncryptionMixed(displayIndex);
+    item->setIcon(mixed ? QIcon() : displayEncryptionIcon(displayIndex));
+    item->setData(MixedEncryptionRole, mixed);
   }
   const QString validation = displayValidation(displayIndex);
   if (QTableWidgetItem* item = table_->item(row, 6)) {
@@ -2426,7 +2548,7 @@ void FileWorkspace::updateHeaderInfos() {
     return;
   }
 
-  QHash<QByteArray, QString> passwordFilesByHash = PasswordService::fingerprintIndex();
+  QHash<QByteArray, QString> passwordFilesByHash = passwordIndex_;
   for (const QString& path : selectedPasswordPaths_) {
     const QByteArray hash = PasswordService::fingerprint(path);
     if (!hash.isEmpty()) passwordFilesByHash.insert(hash, path);
@@ -2607,7 +2729,7 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
     }
   }
 
-  const QHash<QByteArray, QString> passwordFilesByHash = PasswordService::fingerprintIndex();
+  const QHash<QByteArray, QString> passwordFilesByHash = passwordIndex_;
   bool allowTemporary = false;
   if (encrypt) {
     int temporaryCount = 0;

@@ -20,6 +20,7 @@ class QProgressBar;
 class QLabel;
 class QDialog;
 class QTableWidget;
+class QModelIndex;
 class QSplitter;
 class QToolButton;
 class QShortcut;
@@ -83,6 +84,7 @@ private slots:
                              qint64 remainingMilliseconds);
   void onScanProgress(int scanned, int total, const QString& currentPath);
   void onScanFinished(const QStringList& files, const QStringList& encryptedFiles);
+  void onFileDoubleClicked(const QModelIndex& index);
   void previousPage();
   void nextPage();
   void changePageSize(int index);
@@ -105,6 +107,8 @@ private:
   qint64 displaySize(int displayIndex) const;
   int displayEncryptedCount(int displayIndex) const;
   QString displayEncryptionStatus(int displayIndex) const;
+  QIcon displayEncryptionIcon(int displayIndex) const;
+  bool displayEncryptionMixed(int displayIndex) const;
   QString displayValidation(int displayIndex) const;
   void appendLog(const QString& message);
   void setBusy(bool busy);
@@ -174,6 +178,7 @@ private:
   QSet<QString> encryptedFiles_;
   QSet<QString> decryptedFiles_;
   QSet<QString> updatedHeaderFiles_;
+  QHash<QByteArray, QString> passwordIndex_;
   QHash<int, QString> fileValidation_;
   QHash<int, QPair<int, QString>> fileStates_;
   QHash<int, QString> fileActiveOutputs_;
