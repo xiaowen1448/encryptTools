@@ -377,6 +377,15 @@ void MainWindow::toggleNavigationCollapsed() {
 
 void MainWindow::updateNavigationButtonPosition() {
   if (!navigationCollapseButton_ || mainSplitter_->count() < 2) return;
+  const QList<int> sizes = mainSplitter_->sizes();
+  if (sizes.isEmpty()) return;
+  const bool sidebarHidden = sizes.at(0) <= 0;
+  if (sidebarHidden != navigationCollapsed_) {
+    if (!sidebarHidden) expandedSidebarSizes_ = sizes;
+    navigationCollapsed_ = sidebarHidden;
+    navigationCollapseButton_->setArrowType(navigationCollapsed_ ? Qt::RightArrow : Qt::LeftArrow);
+    navigationCollapseButton_->setToolTip(navigationCollapsed_ ? "展开菜单" : "隐藏菜单");
+  }
   QWidget* parent = navigationCollapseButton_->parentWidget();
   if (!parent) return;
   const QPoint boundary = mainSplitter_->mapTo(parent, QPoint(mainSplitter_->sizes().at(0), 0));
