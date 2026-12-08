@@ -30,6 +30,11 @@ add_executable(encryptTools WIN32 MACOSX_BUNDLE
   src/core/TaskProgress.cpp
   src/ui/MainWindow.cpp
   src/ui/FileWorkspace.cpp
+  src/ui/FileWorkspaceTask.cpp
+  src/ui/FileWorkspaceRecovery.cpp
+  src/ui/FileWorkspaceTable.cpp
+  src/ui/FileWorkspaceDetails.cpp
+  src/ui/FileWorkspaceUtils.cpp
   src/ui/ImageWorkspace.cpp
   src/ui/LogWorkspace.cpp
   src/ui/PasswordManager.cpp

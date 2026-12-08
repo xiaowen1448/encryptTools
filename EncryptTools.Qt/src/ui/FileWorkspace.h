@@ -24,6 +24,8 @@ class QModelIndex;
 class QSplitter;
 class QToolButton;
 class QShortcut;
+class QTimer;
+class QProgressDialog;
 class QKeySequence;
 
 class FileWorkspace : public QWidget {
@@ -34,9 +36,11 @@ signals:
   void logMessage(const QString& message);
   void fileProgressChanged(int index, int value);
   void fileStatusChanged(int index, const QString& status);
+  void fileSkipBatchChanged(const QList<int>& indices, const QString& status);
   void filePathChanged(int index, const QString& sourcePath, const QString& outputPath);
   void fileActiveOutputChanged(int index, const QString& outputPath);
-  void overallProgressChanged(int completed, int total, qint64 completedBytes,
+  void overallProgressChanged(int completed, int total, int completedDataFiles,
+                              qint64 completedBytes,
                               qint64 totalBytes, qint64 elapsedMilliseconds,
                               qint64 remainingMilliseconds);
   void taskFinished();
@@ -54,6 +58,7 @@ public:
   bool hasPreviewFiles() const;
   bool saveTaskProgress(const QString& filePath) const;
   bool loadTaskProgress(const QString& filePath);
+  bool recoverInterruptedTask(const QStringList& roots);
   void setShortcuts(const QKeySequence& encrypt, const QKeySequence& decrypt,
                     const QKeySequence& import, const QKeySequence& clear,
                     const QKeySequence& toggleControls, const QKeySequence& pause,
@@ -79,7 +84,8 @@ private slots:
   void updateFileStatus(int index, const QString& status);
   void updateFilePath(int index, const QString& sourcePath, const QString& outputPath);
   void updateFileActiveOutput(int index, const QString& outputPath);
-  void updateOverallProgress(int completed, int total, qint64 completedBytes,
+  void updateOverallProgress(int completed, int total, int completedDataFiles,
+                             qint64 completedBytes,
                              qint64 totalBytes, qint64 elapsedMilliseconds,
                              qint64 remainingMilliseconds);
   void onScanProgress(int scanned, int total, const QString& currentPath);
@@ -124,6 +130,9 @@ private:
   void copyRowText(int row);
   void showFileDetails(int row);
   void showPasswordFileDetails(int row);
+  void showFolderProgress(int row);
+  void updateFolderProgressRow(int fileIndex);
+  void refreshFolderProgressPopup();
   void loadSettings();
   void setControlsCollapsed(bool collapsed);
 
@@ -133,6 +142,7 @@ private:
   QList<int> expandedSplitterSizes_;
   bool controlsCollapsed_ = false;
   bool showLoadedFileCounts_ = false;
+  bool taskDirty_ = false;
   QSplitter* workspaceSplitter_ = nullptr;
   QSplitter* contentSplitter_ = nullptr;
   QComboBox* passwordCombo_;
@@ -147,6 +157,11 @@ private:
   QPushButton* updateHeaderButton_;
   QPushButton* cancelButton_;
   QPointer<QDialog> passwordDetailsPopup_;
+  QPointer<QDialog> folderProgressPopup_;
+  QPointer<QTableWidget> folderProgressTable_;
+  QHash<int, int> folderProgressRows_;
+  QList<int> folderProgressFileIndices_;
+  int folderProgressDisplayIndex_ = -1;
   QLabel* completionLabel_ = nullptr;
   QLabel* fileCountLabel_ = nullptr;
   QLabel* loadedFileCountLabel_ = nullptr;
@@ -155,6 +170,8 @@ private:
   QProgressBar* totalProgress_;
   QLabel* totalProgressLabel_;
   QPointer<QDialog> scanDialog_;
+  QTimer* taskAutosaveTimer_ = nullptr;
+  QProgressDialog* loadProgressDialog_ = nullptr;
   QLabel* scanLabel_ = nullptr;
   QProgressBar* scanBar_ = nullptr;
   QShortcut* encryptShortcut_ = nullptr;
@@ -178,6 +195,7 @@ private:
   QSet<QString> encryptedFiles_;
   QSet<QString> decryptedFiles_;
   QSet<QString> updatedHeaderFiles_;
+  QSet<QString> legacyHeaderFiles_;
   QHash<QByteArray, QString> passwordIndex_;
   QHash<int, QString> fileValidation_;
   QHash<int, QPair<int, QString>> fileStates_;

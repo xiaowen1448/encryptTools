@@ -14,6 +14,7 @@
 #include <QColor>
 #include <QDesktopServices>
 #include <QDialog>
+#include <QDir>
 #include <QDialogButtonBox>
 #include <QEvent>
 #include <QFile>
@@ -35,6 +36,7 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QSplitter>
 #include <QScreen>
 #include <QSet>
@@ -478,6 +480,12 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 
 void MainWindow::promptRestoreTask() {
   const QString progressPath = AppPaths::taskProgressPath();
+  if (!QFileInfo::exists(progressPath)) {
+    const QString legacyPath = QDir(QStandardPaths::writableLocation(
+        QStandardPaths::AppLocalDataLocation)).filePath("encryptTools/task-progress.json");
+    if (QFileInfo::exists(legacyPath) && QFile::copy(legacyPath, progressPath))
+      fileWorkspace_->postLog("已将旧版任务进度迁移到程序安装目录。");
+  }
   if (!QFileInfo::exists(progressPath)) return;
 
   QDialog dialog(this);
