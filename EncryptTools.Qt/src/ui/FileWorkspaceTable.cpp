@@ -623,6 +623,9 @@ void FileWorkspace::updateFileProgress(int index, int value) {
   taskDirty_ = true;
   value = qBound(0, value, 100);
   fileStates_[index] = qMakePair(value, fileStates_.value(index, qMakePair(0, QString())).second);
+  const qint64 now = QDateTime::currentMSecsSinceEpoch();
+  if (now - lastFolderProgressUpdateMs_ < 150) return;
+  lastFolderProgressUpdateMs_ = now;
   updateFolderProgressRow(index);
   const int displayIndex = displayRowForFile(index);
   const int pageStart = currentPage_ * pageSize_;
@@ -696,6 +699,7 @@ void FileWorkspace::updateFilePath(int index, const QString& sourcePath,
     }
   }
   updateFileCounts();
+  updateFolderProgressRow(index, true);
   refreshFolderProgressPopup();
 }
 

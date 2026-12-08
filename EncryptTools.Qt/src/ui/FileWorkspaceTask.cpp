@@ -226,7 +226,6 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
       if (fileStates_.value(index).second == "已停止")
         fileStates_[index] = qMakePair(fileStates_.value(index).first, QString("待处理"));
     }
-    rebuildTable();
     elapsedBefore = taskElapsedMs_;
   } else {
     files = rowPaths_;
@@ -245,7 +244,7 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
     for (int index = startIndex; index < files.size(); ++index) {
       if (isTemporaryEncryptionFile(files.at(index)))
         ++temporaryCount;
-      if (EncryptTools::CryptoService::isWxEncryptedFile(files.at(index)))
+      if (encryptedFiles_.contains(files.at(index)))
         ++encryptedCount;
       else
         ++unencryptedCount;
@@ -284,20 +283,17 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
   }
 
   bool hasProcessableFile = false;
-  bool needsPassword = encrypt;
+  bool needsPassword = encrypt || selectedPasswordPaths_.isEmpty();
   for (int index = startIndex; index < files.size(); ++index) {
     if (isTemporaryEncryptionFile(files.at(index)) && !allowTemporary) continue;
-    const bool encrypted = EncryptTools::CryptoService::isWxEncryptedFile(files.at(index));
+    const bool encrypted = encryptedFiles_.contains(files.at(index));
     if ((encrypt && (!encrypted || allowEncrypted)) || (!encrypt && encrypted)) {
       hasProcessableFile = true;
       if (encrypt) {
         needsPassword = true;
         break;
       }
-      if (EncryptTools::CryptoService::passwordFileLayers(files.at(index)).value(0).isEmpty()) {
-        needsPassword = true;
-        break;
-      }
+      break;
     }
   }
   if (!hasProcessableFile) {
@@ -500,7 +496,7 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
       for (int index = startIndex; index < files.size(); ++index) {
         if (cancelRequested_.load()) break;
         const QString& file = files.at(index);
-        const bool alreadyEncrypted = EncryptTools::CryptoService::isWxEncryptedFile(file);
+        const bool alreadyEncrypted = encryptedSnapshot.contains(file);
         const bool temporaryFile = isTemporaryEncryptionFile(file);
         const bool expectedEncrypted = encryptedSnapshot.contains(file);
         const bool actualProcessable = (!temporaryFile || allowTemporary) &&
@@ -758,7 +754,9 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
       };
 
       QThreadPool pool;
-      pool.setMaxThreadCount(qBound(2, QThread::idealThreadCount() - 1, 8));
+      QSettings settings;
+      pool.setMaxThreadCount(qBound(1, settings.value("System/WorkerThreads", 1).toInt(),
+                                    qMax(1, QThread::idealThreadCount())));
       QSemaphore completedTasks(0);
       for (int index : taskIndices) {
         pool.start([&, index] {

@@ -33,7 +33,7 @@ private slots:
   void managePasswords();
   void showHelp();
   void showAbout();
-  void showShortcutSettings();
+  void showSystemSettings();
   void loadShortcuts();
   void applyShortcuts();
   void toggleNavigationCollapsed();

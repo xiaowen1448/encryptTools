@@ -243,22 +243,18 @@ void FileWorkspace::showFolderProgress(int row) {
   if (folderProgressPopup_) folderProgressPopup_->deleteLater();
   folderProgressRows_.clear();
   folderProgressFileIndices_.clear();
+  folderProgressFileIndices_.append(-1);
   folderProgressDisplayIndex_ = displayIndex;
 
   auto* dialog = new QDialog(this);
   folderProgressPopup_ = dialog;
-  dialog->setWindowFlags(Qt::ToolTip | Qt::FramelessWindowHint);
-  dialog->setWindowFlag(Qt::WindowTransparentForInput);
+  dialog->setWindowFlags(Qt::Popup | Qt::FramelessWindowHint);
   dialog->setAttribute(Qt::WA_ShowWithoutActivating);
-  dialog->setAttribute(Qt::WA_TransparentForMouseEvents);
   dialog->resize(340, qMax(320, table_->viewport()->height()));
   auto* layout = new QVBoxLayout(dialog);
   layout->setContentsMargins(0, 0, 0, 0);
   auto* progressTable = new QTableWidget(dialog);
   folderProgressTable_ = progressTable;
-  progressTable->setAttribute(Qt::WA_TransparentForMouseEvents);
-  progressTable->viewport()->setAttribute(Qt::WA_TransparentForMouseEvents);
-  progressTable->horizontalHeader()->setAttribute(Qt::WA_TransparentForMouseEvents);
   progressTable->setObjectName("folderProgressTable");
   progressTable->setColumnCount(3);
   progressTable->setHorizontalHeaderLabels({"名称", "大小", "进度"});
@@ -282,7 +278,9 @@ void FileWorkspace::showFolderProgress(int row) {
       "color:#334155; text-align:center; font-size:11px; }"
       "QProgressBar::chunk { background:#059669; border-radius:3px; }");
   layout->addWidget(progressTable);
-  refreshFolderProgressPopup();
+  progressTable->setRowCount(1);
+  progressTable->setItem(0, 0, new QTableWidgetItem("正在加载文件进度…"));
+  progressTable->setSpan(0, 0, 1, 3);
 
   QPointer<QDialog> guard = dialog;
   connect(dialog, &QDialog::destroyed, this, [this, guard] {
@@ -292,6 +290,7 @@ void FileWorkspace::showFolderProgress(int row) {
     folderProgressFileIndices_.clear();
     folderProgressDisplayIndex_ = -1;
   });
+  dialog->installEventFilter(this);
   auto* hideTimer = new QTimer(dialog);
   hideTimer->setInterval(250);
   connect(hideTimer, &QTimer::timeout, dialog, [dialog] {
@@ -307,20 +306,25 @@ void FileWorkspace::showFolderProgress(int row) {
                qBound(bounds.top() + 4, progressOrigin.y() + 12,
                       bounds.bottom() - dialog->height() - 4));
   dialog->show();
+  QTimer::singleShot(50, dialog, [this, guard] {
+    if (guard && folderProgressPopup_ == guard) refreshFolderProgressPopup();
+  });
 }
 
-void FileWorkspace::updateFolderProgressRow(int fileIndex) {
+void FileWorkspace::updateFolderProgressRow(int fileIndex, bool updateMetadata) {
   if (!folderProgressTable_ || fileIndex < 0 || fileIndex >= rowPaths_.size()) return;
   const auto rowIt = folderProgressRows_.constFind(fileIndex);
   if (rowIt == folderProgressRows_.cend()) return;
   const int row = rowIt.value();
-  const QFileInfo info(rowPaths_.at(fileIndex));
-  if (QTableWidgetItem* item = folderProgressTable_->item(row, 0)) {
-    item->setText(info.fileName());
-    item->setToolTip(info.absoluteFilePath());
+  if (updateMetadata) {
+    const QFileInfo info(rowPaths_.at(fileIndex));
+    if (QTableWidgetItem* item = folderProgressTable_->item(row, 0)) {
+      item->setText(info.fileName());
+      item->setToolTip(info.absoluteFilePath());
+    }
+    if (QTableWidgetItem* item = folderProgressTable_->item(row, 1))
+      item->setText(sizeText(info.size()));
   }
-  if (QTableWidgetItem* item = folderProgressTable_->item(row, 1))
-    item->setText(sizeText(info.size()));
   if (auto* progressBar = qobject_cast<QProgressBar*>(folderProgressTable_->cellWidget(row, 2))) {
     const int progress = fileStates_.value(fileIndex, qMakePair(0, QString())).first;
     progressBar->setValue(progress);
@@ -346,7 +350,8 @@ void FileWorkspace::refreshFolderProgressPopup() {
     desired.append(fileIndex);
   }
   if (desired.size() > 11) desired.resize(11);
-  if (desired != folderProgressFileIndices_) {
+  const bool rebuilt = desired != folderProgressFileIndices_;
+  if (rebuilt) {
     folderProgressFileIndices_ = desired;
     folderProgressRows_.clear();
     folderProgressTable_->clearSpans();
@@ -360,7 +365,6 @@ void FileWorkspace::refreshFolderProgressPopup() {
       progressBar->setRange(0, 100);
       progressBar->setTextVisible(true);
       progressBar->setFixedHeight(18);
-      progressBar->setAttribute(Qt::WA_TransparentForMouseEvents);
       folderProgressTable_->setCellWidget(row, 2, progressBar);
     }
     if (desired.isEmpty()) {
@@ -370,7 +374,7 @@ void FileWorkspace::refreshFolderProgressPopup() {
     }
   }
   for (auto it = folderProgressRows_.constBegin(); it != folderProgressRows_.constEnd(); ++it)
-    updateFolderProgressRow(it.key());
+    updateFolderProgressRow(it.key(), rebuilt);
 }
 
 void FileWorkspace::onFileDoubleClicked(const QModelIndex& index) {

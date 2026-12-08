@@ -36,7 +36,9 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QSettings>
+#include <QSpinBox>
 #include <QStandardPaths>
+#include <QThread>
 #include <QSplitter>
 #include <QScreen>
 #include <QSet>
@@ -286,7 +288,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   aboutButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   aboutButton->setMinimumHeight(36);
   auto* shortcutsButton = new QToolButton(sidebarFooter);
-  shortcutsButton->setText("快捷键设置");
+  shortcutsButton->setText("系统配置");
   shortcutsButton->setIcon(QIcon(":/icons/key.svg"));
   shortcutsButton->setIconSize(QSize(18, 18));
   shortcutsButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -299,7 +301,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   sidebarLayout->addWidget(sidebarFooter);
   connect(helpButton, &QToolButton::clicked, this, &MainWindow::showHelp);
   connect(aboutButton, &QToolButton::clicked, this, &MainWindow::showAbout);
-  connect(shortcutsButton, &QToolButton::clicked, this, &MainWindow::showShortcutSettings);
+  connect(shortcutsButton, &QToolButton::clicked, this, &MainWindow::showSystemSettings);
 
   pages_ = new QStackedWidget(mainSplitter_);
   pages_->setObjectName("mainContent");
@@ -718,9 +720,9 @@ void MainWindow::applyShortcuts() {
       shortcuts_.value("Pause"), shortcuts_.value("Start"));
 }
 
-void MainWindow::showShortcutSettings() {
+void MainWindow::showSystemSettings() {
   QDialog dialog(this);
-  dialog.setWindowTitle("快捷键设置");
+  dialog.setWindowTitle("系统配置");
   dialog.setModal(true);
   auto* layout = new QVBoxLayout(&dialog);
   layout->setContentsMargins(20, 16, 20, 16);
@@ -737,6 +739,13 @@ void MainWindow::showShortcutSettings() {
     editors.insert(action.first, editor);
     form->addRow(action.second, editor);
   }
+  auto* threadSpinBox = new QSpinBox(&dialog);
+  threadSpinBox->setRange(1, qMax(1, QThread::idealThreadCount()));
+  QSettings settings;
+  threadSpinBox->setValue(qBound(1, settings.value("System/WorkerThreads", 1).toInt(),
+                                 threadSpinBox->maximum()));
+  threadSpinBox->setToolTip("加密和解密任务并行线程数，默认 1");
+  form->addRow("工作线程数", threadSpinBox);
   layout->addLayout(form);
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
   layout->addWidget(buttons);
@@ -757,6 +766,7 @@ void MainWindow::showShortcutSettings() {
     QSettings settings;
     for (auto it = shortcuts_.begin(); it != shortcuts_.end(); ++it)
       settings.setValue("Shortcuts/" + it.key(), it.value().toString(QKeySequence::PortableText));
+    settings.setValue("System/WorkerThreads", threadSpinBox->value());
     applyShortcuts();
     dialog.accept();
   });
