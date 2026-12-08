@@ -1,4 +1,5 @@
 #include "FileWorkspace.h"
+#include "CollapseButtonIcon.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -327,16 +328,15 @@ QString outputPath(const QString& source, bool encrypt, bool inPlace, const QStr
 FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   setAcceptDrops(true);
   auto* mainLayout = new QVBoxLayout(this);
-  mainLayout->setContentsMargins(0, 8, 10, 8);
-  mainLayout->setSpacing(8);
+  mainLayout->setContentsMargins(0, 0, 0, 0);
+  mainLayout->setSpacing(0);
   auto* controlsPanel = new QFrame(this);
   controlsPanel_ = controlsPanel;
   controlsPanel->setObjectName("controlPanel");
   controlsPanel->setStyleSheet(
-      "QFrame#controlPanel { background: #f8fafc; border: 1px solid #e2e8f0; "
-      "border-radius: 8px; }");
+      "QFrame#controlPanel { background: #f8fafc; border: none; }");
   auto* controlsLayout = new QVBoxLayout(controlsPanel);
-  controlsLayout->setContentsMargins(8, 8, 8, 8);
+  controlsLayout->setContentsMargins(8, 8, 8, 2);
   controlsLayout->setSpacing(2);
 
   optionsBox_ = new QGroupBox(this);
@@ -555,7 +555,7 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   progressPanel_ = new QFrame(this);
   progressPanel_->setObjectName("fileProgressPanel");
   progressPanel_->setStyleSheet(
-      "QFrame#fileProgressPanel { background: #f8fafc; border: 1px solid #e2e8f0; "
+      "QFrame#fileProgressPanel { background: #f8fafc; border: 1px solid #e2e8f0; border-top: none; "
       "border-radius: 6px; }"
       "QLabel { color: #334155; font-size: 12px; }");
   auto* progressLayout = new QHBoxLayout(progressPanel_);
@@ -599,13 +599,14 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   auto* tablePage = new QWidget(this);
   auto* tablePageLayout = new QVBoxLayout(tablePage);
   tablePageLayout->setContentsMargins(0, 0, 0, 0);
-  tablePageLayout->setSpacing(4);
+  tablePageLayout->setSpacing(0);
   table_ = new QTableWidget(0, 7, tablePage);
   table_->setIconSize(QSize(table_->fontMetrics().height(), table_->fontMetrics().height()));
   table_->setItemDelegateForColumn(5, new ProgressBarDelegate(table_));
   table_->setHorizontalHeaderLabels({"名称", "路径", "大小", "类型", "状态", "进度", "密码文件"});
   table_->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
   auto* horizontalHeader = table_->horizontalHeader();
+  horizontalHeader->setContentsMargins(0, 0, 0, 0);
   horizontalHeader->setTextElideMode(Qt::ElideNone);
   horizontalHeader->setFixedHeight(34);
   horizontalHeader->setStretchLastSection(false);
@@ -623,18 +624,19 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   table_->setWordWrap(false);
   table_->setAlternatingRowColors(true);
   table_->setTextElideMode(Qt::ElideRight);
-  table_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+  table_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
   table_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   connect(horizontalHeader, &QHeaderView::sectionResized, this,
           [this](int, int, int) { updateColumnWeights(); });
   connect(horizontalHeader, &QHeaderView::sectionClicked, this,
           &FileWorkspace::sortByColumn);
   table_->setStyleSheet(
-    "QTableWidget { outline: 0; border: 1px solid #e2e8f0; border-bottom: none; }"
+    "QTableWidget { outline: 0; border: none; }"
     "QTableWidget { alternate-background-color: #fafafa; }"
+    "QHeaderView { background: #f8fafc; border: none; }"
     "QTableWidget::item:focus { border: none; outline: 0; }"
     "QTableWidget::item:selected { background: #e5e5e5; color: #111827; }"
-    "QHeaderView::section { background: #f8fafc; border: 0; border-right: 1px solid #cbd5e1; border-bottom: 1px solid #e5e5e5; padding: 8px; font-size: 13px; font-weight: 600; }"
+    "QHeaderView::section { background: #f8fafc; border: 0; border-top: 1px solid #e2e8f0; border-right: 1px solid #cbd5e1; border-bottom: 1px solid #e2e8f0; padding: 8px; font-size: 13px; font-weight: 600; }"
     "QHeaderView::section:last { border-right: 0; }");
   table_->setMinimumSize(300, 180);
   table_->setColumnWidth(0, 160);
@@ -704,7 +706,14 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   connect(pageSizeCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
           this, &FileWorkspace::changePageSize);
 
-  contentSplitter_ = new QSplitter(Qt::Vertical, this);
+  auto* contentFrame = new QFrame(this);
+  contentFrame->setObjectName("contentFrame");
+  contentFrame->setStyleSheet(
+      "QFrame#contentFrame { background: #ffffff; border: none; }");
+  auto* contentFrameLayout = new QVBoxLayout(contentFrame);
+  contentFrameLayout->setContentsMargins(0, 0, 0, 0);
+  contentFrameLayout->setSpacing(0);
+  contentSplitter_ = new QSplitter(Qt::Vertical, contentFrame);
   contentSplitter_->setObjectName("fileContentSplitter");
   contentSplitter_->setChildrenCollapsible(false);
   contentSplitter_->setHandleWidth(0);
@@ -714,23 +723,32 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   contentSplitter_->addWidget(tablePage);
   contentSplitter_->setStretchFactor(0, 1);
   contentSplitter_->setSizes({420});
-  workspaceSplitter_ = new QSplitter(Qt::Vertical, this);
+  contentFrameLayout->addWidget(contentSplitter_);
+  auto* workspaceFrame = new QFrame(this);
+  workspaceFrame->setObjectName("workspaceFrame");
+  workspaceFrame->setStyleSheet(
+      "QFrame#workspaceFrame { background: #ffffff; border: 1px solid #e2e8f0; }");
+  auto* workspaceFrameLayout = new QVBoxLayout(workspaceFrame);
+  workspaceFrameLayout->setContentsMargins(0, 0, 0, 0);
+  workspaceFrameLayout->setSpacing(0);
+  workspaceSplitter_ = new QSplitter(Qt::Vertical, workspaceFrame);
   workspaceSplitter_->setObjectName("workspaceSplitter");
   workspaceSplitter_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   workspaceSplitter_->setChildrenCollapsible(false);
-  workspaceSplitter_->setHandleWidth(1);
+  workspaceSplitter_->setHandleWidth(0);
   workspaceSplitter_->setCollapsible(0, true);
   workspaceSplitter_->setCollapsible(1, false);
   workspaceSplitter_->setStyleSheet(
-      "QSplitter::handle { background: #e2e8f0; width: 1px; height: 1px; }"
+      "QSplitter::handle { background: #ffffff; width: 0px; height: 0px; }"
       "QSplitter::handle:hover { background: #cbd5e1; }");
   workspaceSplitter_->addWidget(controlsPanel);
-  workspaceSplitter_->addWidget(contentSplitter_);
+  workspaceSplitter_->addWidget(contentFrame);
   collapseButton_ = new QToolButton(this);
   collapseButton_->setObjectName("collapseControlsButton");
   collapseButton_->setFixedSize(22, 18);
   collapseButton_->setCursor(Qt::PointingHandCursor);
-  collapseButton_->setArrowType(Qt::UpArrow);
+  collapseButton_->setIcon(collapseButtonIcon(true, false));
+  collapseButton_->setIconSize(QSize(16, 16));
   collapseButton_->setToolTip("折叠或展开按钮区域");
   collapseButton_->setStyleSheet(
       "QToolButton { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; }"
@@ -755,7 +773,8 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   workspaceSplitter_->setStretchFactor(0, 0);
   workspaceSplitter_->setStretchFactor(1, 1);
   workspaceSplitter_->setSizes({qMax(160, controlsPanel->sizeHint().height()), 400});
-  mainLayout->addWidget(workspaceSplitter_, 1);
+  workspaceFrameLayout->addWidget(workspaceSplitter_);
+  mainLayout->addWidget(workspaceFrame, 1);
   mainLayout->addWidget(progressPanel_);
 
   connect(this, &FileWorkspace::logMessage, this, &FileWorkspace::appendLog);
@@ -2406,7 +2425,7 @@ void FileWorkspace::setControlsCollapsed(bool collapsed) {
   }
   controlsCollapsed_ = collapsed;
   controlsPanel_->setVisible(!collapsed);
-  collapseButton_->setArrowType(collapsed ? Qt::DownArrow : Qt::UpArrow);
+  collapseButton_->setIcon(collapseButtonIcon(!collapsed, false));
   if (!collapsed && !expandedSplitterSizes_.isEmpty()) {
     workspaceSplitter_->setSizes(expandedSplitterSizes_);
   }

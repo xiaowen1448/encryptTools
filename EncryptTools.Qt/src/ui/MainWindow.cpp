@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "CollapseButtonIcon.h"
 #include "PasswordManager.h"
 #include "FileWorkspace.h"
 #include "ImageWorkspace.h"
@@ -94,13 +95,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     "QCheckBox::indicator { width: 20px; height: 20px; }"
     "QCheckBox::indicator:unchecked { image: url(:/icons/checkbox-unchecked.svg); }"
     "QCheckBox::indicator:checked { image: url(:/icons/checkbox-checked.svg); }"
-    "QScrollBar:vertical { background: transparent; width: 8px; margin: 2px 2px 2px 0; }"
-    "QScrollBar::handle:vertical { background: #cbd5e1; min-height: 20px; border-radius: 3px; }"
+    "QScrollBar:vertical { background: transparent; width: 4px; margin: 0; }"
+    "QScrollBar::handle:vertical { background: #cbd5e1; min-height: 20px; border-radius: 2px; }"
     "QScrollBar::handle:vertical:hover { background: #94a3b8; }"
     "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
     "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }"
-    "QScrollBar:horizontal { background: transparent; height: 8px; margin: 0 2px 2px 2px; }"
-    "QScrollBar::handle:horizontal { background: #cbd5e1; min-width: 20px; border-radius: 3px; }"
+    "QScrollBar:horizontal { background: transparent; height: 4px; margin: 0; }"
+    "QScrollBar::handle:horizontal { background: #cbd5e1; min-width: 20px; border-radius: 2px; }"
     "QScrollBar::handle:horizontal:hover { background: #94a3b8; }"
     "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }"
     "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; }");
@@ -228,7 +229,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   sidebar->setObjectName("sidebar");
   sidebar->setMinimumWidth(0);
   sidebar->setStyleSheet(
-      "QWidget#sidebar { background: #ffffff; border: 1px solid #e2e8f0; }");
+    "QWidget#sidebar { background: #ffffff; border: none; }");
   QFont sidebarFont = sidebar->font();
   sidebarFont.setPointSize(sidebarFont.pointSize() + 1);
   sidebar->setFont(sidebarFont);
@@ -299,7 +300,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(shortcutsButton, &QToolButton::clicked, this, &MainWindow::showShortcutSettings);
 
   pages_ = new QStackedWidget(mainSplitter_);
+  pages_->setObjectName("mainContent");
   pages_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+  pages_->setStyleSheet("QWidget#mainContent { background: #ffffff; border: none; }");
   fileWorkspace_ = new FileWorkspace(pages_);
   imageWorkspace_ = new ImageWorkspace(pages_);
   logWorkspace_ = new LogWorkspace(pages_);
@@ -324,7 +327,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   navigationCollapseButton_->setObjectName("collapseNavigationButton");
   navigationCollapseButton_->setFixedSize(22, 18);
   navigationCollapseButton_->setCursor(Qt::PointingHandCursor);
-  navigationCollapseButton_->setArrowType(Qt::LeftArrow);
+  navigationCollapseButton_->setIcon(collapseButtonIcon(true, true));
+  navigationCollapseButton_->setIconSize(QSize(16, 16));
   navigationCollapseButton_->setToolTip("隐藏菜单");
   navigationCollapseButton_->setStyleSheet(
       "QToolButton { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; }"
@@ -341,7 +345,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     toggleNavigationCollapsed();
   QTimer::singleShot(0, this, &MainWindow::updateNavigationButtonPosition);
   statusBar()->setStyleSheet(
-      "QStatusBar { background: #f8fafc; color: #64748b; border-top: 1px solid #e2e8f0; }");
+      "QStatusBar { background: #f8fafc; color: #64748b; border: none; }");
   statusBar()->showMessage("就绪");
   statusBar()->addPermanentWidget(new QSizeGrip(statusBar()), 0);
 
@@ -370,7 +374,7 @@ void MainWindow::toggleNavigationCollapsed() {
     navigationCollapsed_ = true;
     sidebar->setVisible(false);
   }
-  navigationCollapseButton_->setArrowType(navigationCollapsed_ ? Qt::RightArrow : Qt::LeftArrow);
+  navigationCollapseButton_->setIcon(collapseButtonIcon(!navigationCollapsed_, true));
   navigationCollapseButton_->setToolTip(navigationCollapsed_ ? "展开菜单" : "隐藏菜单");
   QTimer::singleShot(0, this, &MainWindow::updateNavigationButtonPosition);
 }
@@ -383,7 +387,7 @@ void MainWindow::updateNavigationButtonPosition() {
   if (sidebarHidden != navigationCollapsed_) {
     if (!sidebarHidden) expandedSidebarSizes_ = sizes;
     navigationCollapsed_ = sidebarHidden;
-    navigationCollapseButton_->setArrowType(navigationCollapsed_ ? Qt::RightArrow : Qt::LeftArrow);
+    navigationCollapseButton_->setIcon(collapseButtonIcon(!navigationCollapsed_, true));
     navigationCollapseButton_->setToolTip(navigationCollapsed_ ? "展开菜单" : "隐藏菜单");
   }
   QWidget* parent = navigationCollapseButton_->parentWidget();

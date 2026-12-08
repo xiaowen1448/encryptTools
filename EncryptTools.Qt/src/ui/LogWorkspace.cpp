@@ -4,6 +4,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QPushButton>
@@ -16,7 +17,8 @@
 
 LogWorkspace::LogWorkspace(QWidget* parent) : QWidget(parent) {
   auto* layout = new QVBoxLayout(this);
-  layout->setContentsMargins(0, 8, 10, 8);
+  layout->setContentsMargins(0, 0, 0, 0);
+  layout->setSpacing(0);
   auto* controls = new QHBoxLayout;
   files_ = new QComboBox(this);
   files_->setMinimumWidth(220);
@@ -29,7 +31,15 @@ LogWorkspace::LogWorkspace(QWidget* parent) : QWidget(parent) {
   controls->addWidget(refreshButton_);
   controls->addWidget(openButton_);
   controls->addStretch();
-  layout->addLayout(controls);
+  auto* controlsPanel = new QFrame(this);
+  controlsPanel->setObjectName("logControlsPanel");
+  controlsPanel->setStyleSheet(
+      "QFrame#logControlsPanel { background: #f8fafc; border: 1px solid #e2e8f0; "
+      "border-bottom: none; }");
+  auto* controlsFrameLayout = new QVBoxLayout(controlsPanel);
+  controlsFrameLayout->setContentsMargins(8, 8, 8, 8);
+  controlsFrameLayout->addLayout(controls);
+  layout->addWidget(controlsPanel);
   text_ = new QTextEdit(this);
   text_->setReadOnly(true);
   text_->setStyleSheet("background:white;color:#111827;border:1px solid #e2e8f0;");

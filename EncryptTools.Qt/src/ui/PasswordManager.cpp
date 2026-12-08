@@ -105,7 +105,7 @@ PasswordManager::PasswordManager(QWidget* parent,
   resize(620, 280);
   setStyleSheet(
     "QDialog { background: #ffffff; }"
-    "QListWidget { border: 1px solid #e2e8f0; border-radius: 6px; background: #ffffff; alternate-background-color: #fafafa; }"
+    "QListWidget { border: 1px solid #e2e8f0; border-radius: 0px; background: #ffffff; alternate-background-color: #fafafa; }"
     "QListWidget::item { padding: 6px 8px; }"
     "QListWidget::item:selected { background: #e5e5e5; color: #111827; }"
     "QLineEdit { padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; }");

@@ -1,4 +1,5 @@
 #include "ImageWorkspace.h"
+#include "CollapseButtonIcon.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -686,16 +687,16 @@ QPixmap preview(const QImage& image) {
 ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   setAcceptDrops(true);
   auto* layout = new QVBoxLayout(this);
-  layout->setContentsMargins(0, 8, 10, 8);
-  layout->setSpacing(10);
+  layout->setContentsMargins(0, 0, 0, 0);
+  layout->setSpacing(0);
   auto* controlsPanel = new QFrame(this);
   controlsPanel_ = controlsPanel;
   controlsPanel->setObjectName("controlPanel");
   controlsPanel->setStyleSheet(
-      "QFrame#controlPanel { background: #f8fafc; border: 1px solid #e2e8f0; "
-      "border-radius: 8px; }");
+      "QFrame#controlPanel { background: #f8fafc; border: none; "
+      "border-bottom: 1px solid #e2e8f0; }");
   auto* controlsLayout = new QVBoxLayout(controlsPanel);
-  controlsLayout->setContentsMargins(8, 8, 8, 8);
+  controlsLayout->setContentsMargins(8, 8, 8, 2);
   controlsLayout->setSpacing(2);
 
   auto* options = new QGroupBox(this);
@@ -910,6 +911,9 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
     else if (chosen == closeAll) closeAllImageTabs();
   });
   tabs_->setMinimumSize(360, 240);
+  tabs_->setStyleSheet(
+      "QTabWidget { border: none; }"
+      "QTabWidget::pane { border: none; }");
   auto addZoomShortcut = [this](const QKeySequence& sequence, qreal factor) {
     auto* shortcut = new QShortcut(sequence, this, nullptr, nullptr, Qt::WindowShortcut);
     connect(shortcut, &QShortcut::activated, this, [this, factor] {
@@ -938,7 +942,14 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   });
   connect(pauseShortcut_, &QShortcut::activated, this, &ImageWorkspace::pauseTask);
   connect(startShortcut_, &QShortcut::activated, this, &ImageWorkspace::startTask);
-  contentSplitter_ = new QSplitter(Qt::Vertical, this);
+  auto* contentFrame = new QFrame(this);
+  contentFrame->setObjectName("contentFrame");
+  contentFrame->setStyleSheet(
+      "QFrame#contentFrame { background: #ffffff; border: none; }");
+  auto* contentFrameLayout = new QVBoxLayout(contentFrame);
+  contentFrameLayout->setContentsMargins(0, 0, 0, 0);
+  contentFrameLayout->setSpacing(0);
+  contentSplitter_ = new QSplitter(Qt::Vertical, contentFrame);
   contentSplitter_->setObjectName("imageContentSplitter");
   contentSplitter_->setChildrenCollapsible(false);
   contentSplitter_->setHandleWidth(0);
@@ -948,23 +959,32 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   contentSplitter_->addWidget(tabs_);
   contentSplitter_->setStretchFactor(0, 1);
   contentSplitter_->setSizes({420});
-  workspaceSplitter_ = new QSplitter(Qt::Vertical, this);
+  contentFrameLayout->addWidget(contentSplitter_);
+  auto* workspaceFrame = new QFrame(this);
+  workspaceFrame->setObjectName("workspaceFrame");
+  workspaceFrame->setStyleSheet(
+      "QFrame#workspaceFrame { background: #ffffff; border: 1px solid #e2e8f0; }");
+  auto* workspaceFrameLayout = new QVBoxLayout(workspaceFrame);
+  workspaceFrameLayout->setContentsMargins(0, 0, 0, 0);
+  workspaceFrameLayout->setSpacing(0);
+  workspaceSplitter_ = new QSplitter(Qt::Vertical, workspaceFrame);
   workspaceSplitter_->setObjectName("imageWorkspaceSplitter");
   workspaceSplitter_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   workspaceSplitter_->setChildrenCollapsible(false);
-  workspaceSplitter_->setHandleWidth(1);
+  workspaceSplitter_->setHandleWidth(0);
   workspaceSplitter_->setCollapsible(0, true);
   workspaceSplitter_->setCollapsible(1, false);
   workspaceSplitter_->setStyleSheet(
-      "QSplitter::handle { background: #e2e8f0; width: 1px; height: 1px; }"
+      "QSplitter::handle { background: #ffffff; width: 0px; height: 0px; }"
       "QSplitter::handle:hover { background: #cbd5e1; }");
   workspaceSplitter_->addWidget(controlsPanel);
-  workspaceSplitter_->addWidget(contentSplitter_);
+  workspaceSplitter_->addWidget(contentFrame);
   collapseButton_ = new QToolButton(this);
   collapseButton_->setObjectName("collapseControlsButton");
   collapseButton_->setFixedSize(22, 18);
   collapseButton_->setCursor(Qt::PointingHandCursor);
-  collapseButton_->setArrowType(Qt::UpArrow);
+  collapseButton_->setIcon(collapseButtonIcon(true, false));
+  collapseButton_->setIconSize(QSize(16, 16));
   collapseButton_->setToolTip("折叠或展开按钮区域");
   collapseButton_->setStyleSheet(
       "QToolButton { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; }"
@@ -989,13 +1009,14 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   workspaceSplitter_->setStretchFactor(0, 0);
   workspaceSplitter_->setStretchFactor(1, 1);
   workspaceSplitter_->setSizes({qMax(160, controlsPanel->sizeHint().height()), 400});
-  layout->addWidget(workspaceSplitter_, 1);
+  workspaceFrameLayout->addWidget(workspaceSplitter_);
+  layout->addWidget(workspaceFrame, 1);
 
   progressPanel_ = new QFrame(this);
   progressPanel_->setObjectName("imageProgressPanel");
   progressPanel_->setStyleSheet(
-      "QFrame#imageProgressPanel { background: #f8fafc; border: 1px solid #e2e8f0; "
-      "border-radius: 6px; }"
+      "QFrame#imageProgressPanel { background: #f8fafc; border: 1px solid #e2e8f0; border-top: none; "
+      "border-radius: 0px; }"
       "QLabel { color: #334155; font-size: 12px; }");
   auto* progressLayout = new QHBoxLayout(progressPanel_);
   progressLayout->setContentsMargins(10, 6, 10, 6);
@@ -1509,7 +1530,7 @@ void ImageWorkspace::addImage(const QString& path) {
   auto* split = new QSplitter(Qt::Horizontal, page);
   split->setObjectName("imagePreviewSplitter");
   split->setChildrenCollapsible(false);
-  split->setHandleWidth(6);
+  split->setHandleWidth(1);
   split->setStyleSheet(
       "QSplitter::handle { background: #e2e8f0; }"
       "QSplitter::handle:hover { background: #cbd5e1; }");
@@ -1577,7 +1598,7 @@ void ImageWorkspace::setControlsCollapsed(bool collapsed) {
   }
   controlsCollapsed_ = collapsed;
   controlsPanel_->setVisible(!collapsed);
-  collapseButton_->setArrowType(collapsed ? Qt::DownArrow : Qt::UpArrow);
+  collapseButton_->setIcon(collapseButtonIcon(!collapsed, false));
   if (!collapsed && !expandedSplitterSizes_.isEmpty()) {
     workspaceSplitter_->setSizes(expandedSplitterSizes_);
   }
