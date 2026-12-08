@@ -112,12 +112,13 @@ private:
   void fitColumnsToViewport();
   void updateColumnWeights();
   void updateFileCounts();
+  void updateLoadedFileCounts();
   void refreshPasswordFileValidation();
   void refreshWorkspaceAfterTask();
   QString cellDisplayText(int row, int column) const;
   void copyCellText(int row, int column);
   void copyRowText(int row);
-  void showEncryptedFileInfo(int row);
+  void showFileDetails(int row);
   void showPasswordFileDetails(int row);
   void loadSettings();
   void setControlsCollapsed(bool collapsed);
@@ -127,6 +128,7 @@ private:
   QToolButton* collapseButton_ = nullptr;
   QList<int> expandedSplitterSizes_;
   bool controlsCollapsed_ = false;
+  bool showLoadedFileCounts_ = false;
   QSplitter* workspaceSplitter_ = nullptr;
   QSplitter* contentSplitter_ = nullptr;
   QComboBox* passwordCombo_;
@@ -143,6 +145,7 @@ private:
   QPointer<QDialog> passwordDetailsPopup_;
   QLabel* completionLabel_ = nullptr;
   QLabel* fileCountLabel_ = nullptr;
+  QLabel* loadedFileCountLabel_ = nullptr;
   QFrame* progressPanel_ = nullptr;
   QLabel* taskStateLabel_ = nullptr;
   QProgressBar* totalProgress_;

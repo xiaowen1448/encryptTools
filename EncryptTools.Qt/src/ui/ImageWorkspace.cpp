@@ -48,8 +48,8 @@
 #include <QMimeData>
 #include <QRegularExpression>
 #include <QUrl>
-#include <QUuid>
 #include <QThreadPool>
+#include <QUuid>
 #include <QToolButton>
 #include <QWheelEvent>
 
@@ -175,6 +175,7 @@ public:
   }
 
   void setViewportSize(const QSize& size) {
+    if (size.width() <= 0 || size.height() <= 0) return;
     if (viewportSize_ == size) return;
     viewportSize_ = size;
     if (fitToView_ && !image_.isNull()) {
@@ -366,7 +367,12 @@ private:
   }
 
   qreal fitScale() const {
-    const QSize viewport = viewportSize_.isValid() ? viewportSize_ : size();
+    QSize viewport = viewportSize_;
+    if (QScrollArea* area = scrollArea()) {
+      const QSize current = area->viewport()->size();
+      if (current.width() > 0 && current.height() > 0) viewport = current;
+    }
+    if (viewport.width() <= 0 || viewport.height() <= 0) viewport = size();
     const qreal scale = qMin(static_cast<qreal>(viewport.width()) / image_.width(),
                              static_cast<qreal>(viewport.height()) / image_.height());
     return qMax(0.01, scale);
@@ -1782,9 +1788,9 @@ void ImageWorkspace::runTask(bool encrypt, bool resume) {
           result.decrypted = ImageEffects::decryptPipeline(
               tab.encrypted, tab.options, password, reportImageProgress, reportImagePreview);
         }
+        reportImageProgress(100);
         const QImage& previewImage = !result.encrypted.isNull() ? result.encrypted : result.decrypted;
         if (!previewImage.isNull()) {
-          reportImageProgress(95);
           QDir().mkpath(AppPaths::tempDirectory());
           result.tempPath = QDir(AppPaths::tempDirectory()).filePath(
               QUuid::createUuid().toString(QUuid::WithoutBraces) + ".png");
@@ -1797,7 +1803,6 @@ void ImageWorkspace::runTask(bool encrypt, bool resume) {
             emit logMessage("警告：无法保存临时预览文件，输出时将重新编码。");
           }
         }
-        reportImageProgress(100);
         publishResult(result);
         ++completed;
         emit taskPositionChanged(index + 1);
@@ -1830,7 +1835,7 @@ void ImageWorkspace::refreshPreview(int index) {
   if (tab.right) tab.right->updateImage(!tab.decrypted.isNull() ? tab.decrypted : tab.encrypted);
   if (tab.left) tab.left->setSavedPath(tab.leftSavedPath);
   if (tab.right) tab.right->setSavedPath(tab.rightSavedPath);
-  auto resetBoth = [this, index] { resetImageViews(index); };
+  auto resetBoth = [this] { resetImageViews(tabs_->currentIndex()); };
   if (tab.left) tab.left->setResetViewHandler(resetBoth);
   if (tab.right) tab.right->setResetViewHandler(resetBoth);
   const bool leftEncrypted = !tab.encrypted.isNull() && tab.source.isNull();
