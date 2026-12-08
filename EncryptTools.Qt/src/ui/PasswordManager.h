@@ -6,6 +6,7 @@
 class QListWidget;
 class QLineEdit;
 class QPushButton;
+class QLabel;
 class QTextEdit;
 
 class PasswordManager : public QDialog {
@@ -33,5 +34,6 @@ private:
   QLineEdit* name_;
   QLineEdit* password_;
   QPushButton* saveButton_;
+  QLabel* exportSuccessLabel_ = nullptr;
   std::function<void(const QString&)> logHandler_;
 };

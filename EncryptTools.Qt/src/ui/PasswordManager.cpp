@@ -10,9 +10,10 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
+#include <QLabel>
+#include <QMessageBox>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSet>
@@ -137,13 +138,20 @@ PasswordManager::PasswordManager(QWidget* parent,
   auto* generateButton = new QPushButton("系统随机派生", this);
   auto* copyButton = new QPushButton("复制密码", this);
   saveButton_ = new QPushButton("保存修改", this);
-  auto* exportButton = new QPushButton("导出选中为 ZIP", this);
+  exportSuccessLabel_ = new QLabel("✓", this);
+  exportSuccessLabel_->setStyleSheet("color:#16a34a;font-size:16px;font-weight:700;");
+  exportSuccessLabel_->setToolTip("导出成功");
+  exportSuccessLabel_->hide();
+  const QString exportButtonText = QString(QChar(0x5bfc)) + QChar(0x51fa) +
+      QChar(0x5bc6) + QChar(0x7801) + QChar(0x6587) + QChar(0x4ef6);
+  auto* exportButton = new QPushButton(exportButtonText, this);
   auto* closeButton = new QPushButton("关闭", this);
   auto* buttons = new QHBoxLayout;
   buttons->setSpacing(8);
   buttons->addWidget(generateButton);
   buttons->addWidget(copyButton);
   buttons->addWidget(saveButton_);
+  buttons->addWidget(exportSuccessLabel_);
   buttons->addWidget(exportButton);
   buttons->addStretch();
   buttons->addWidget(closeButton);
@@ -154,6 +162,7 @@ PasswordManager::PasswordManager(QWidget* parent,
   connect(importButton, &QPushButton::clicked, this, &PasswordManager::importFiles);
   connect(deleteButton, &QPushButton::clicked, this, &PasswordManager::deleteSelected);
   connect(selectAllButton, &QPushButton::clicked, list_, &QListWidget::selectAll);
+  connect(list_, &QListWidget::itemSelectionChanged, this, [this] { exportSuccessLabel_->hide(); });
   connect(generateButton, &QPushButton::clicked, this, &PasswordManager::generate);
   connect(copyButton, &QPushButton::clicked, this, &PasswordManager::copyPassword);
   connect(saveButton_, &QPushButton::clicked, this, &PasswordManager::saveSelected);
@@ -339,36 +348,40 @@ void PasswordManager::saveSelected() {
 }
 
 void PasswordManager::exportSelected() {
+  exportSuccessLabel_->hide();
+  auto showExportError = [this](const QString& message) {
+    logMessage(message);
+    QMessageBox::warning(this, "导出失败", message);
+  };
   const QList<QListWidgetItem*> items = list_->selectedItems();
   if (items.isEmpty()) { logMessage("警告：请先选择要导出的密码文件。"); return; }
-  const QString directory = QFileDialog::getExistingDirectory(
-      this, "选择导出目录", {}, QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
-  if (directory.isEmpty()) return;
-  const QString defaultName = QString("密码文件_%1.zip")
+  const QString passwordFileText = QString(QChar(0x5bc6)) + QChar(0x7801) +
+      QChar(0x6587) + QChar(0x4ef6);
+  const QString defaultName = items.size() == 1
+      ? passwordFileText + ".zip"
+      : QString("%1_%2.zip").arg(passwordFileText)
       .arg(QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss"));
-  QString destination = QDir(directory).filePath(defaultName);
-  destination = QFileDialog::getSaveFileName(this, "保存 ZIP 文件", destination, "ZIP (*.zip)");
+  QString destination = QFileDialog::getSaveFileName(
+      this, "保存 ZIP 文件", QDir::homePath() + "/" + defaultName, "ZIP (*.zip)");
   if (destination.isEmpty()) return;
-  if (QFileInfo(destination).absolutePath().compare(QDir(directory).absolutePath(),
-                                                    Qt::CaseInsensitive) != 0) {
-    logMessage("警告：ZIP 文件必须保存在所选导出目录中。");
-    return;
-  }
   if (!destination.endsWith(".zip", Qt::CaseInsensitive)) destination += ".zip";
-  if (QFileInfo::exists(destination)) {
-    const auto answer = QMessageBox::question(
-        this, "覆盖 ZIP 文件", QString("文件已存在，是否覆盖？\n%1").arg(destination),
-        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-    if (answer != QMessageBox::Yes) return;
-  }
 
   archive* writer = archive_write_new();
-  if (!writer) { logMessage("警告：无法创建 ZIP 写入器。"); return; }
+  if (!writer) { showExportError("警告：无法创建 ZIP 写入器。"); return; }
   archive_write_add_filter_none(writer);
   archive_write_set_format_zip(writer);
-  if (archive_write_open_filename(writer, destination.toUtf8().constData()) != ARCHIVE_OK) {
+  int openStatus = ARCHIVE_OK;
+#ifdef Q_OS_WIN
+  openStatus = archive_write_open_filename_w(
+      writer, reinterpret_cast<const wchar_t*>(destination.utf16()));
+#else
+  openStatus = archive_write_open_filename(writer, destination.toUtf8().constData());
+#endif
+  if (openStatus != ARCHIVE_OK) {
+    const QString error = QString::fromUtf8(archive_error_string(writer));
     archive_write_free(writer);
-    logMessage("警告：无法创建 ZIP 文件：" + destination);
+    showExportError("警告：无法创建 ZIP 文件：" + destination +
+                    (error.isEmpty() ? QString() : "\n" + error));
     return;
   }
   QStringList failures;
@@ -405,19 +418,26 @@ void PasswordManager::exportSelected() {
   archive_write_free(writer);
   if (closeStatus != ARCHIVE_OK) {
     QFile::remove(destination);
-    logMessage("警告：ZIP 文件写入失败：" + archiveError);
+    showExportError("警告：ZIP 文件写入失败：" + archiveError);
     return;
   }
   if (writeFailed) {
-    logMessage(QString("警告：ZIP 文件包含失败项，请重新导出：%1\n%2")
+    showExportError(QString("警告：ZIP 文件包含失败项，请重新导出：%1\n%2")
         .arg(destination, failures.join("\n")));
     return;
   }
   if (!failures.isEmpty()) {
-    logMessage(QString("警告：ZIP 包已生成，但以下文件导出失败：%1\n%2")
+    showExportError(QString("警告：ZIP 包已生成，但以下文件导出失败：%1\n%2")
         .arg(destination, failures.join("\n")));
     return;
   }
+  const QFileInfo outputInfo(destination);
+  if (!outputInfo.exists() || outputInfo.size() <= 0) {
+    showExportError("警告：ZIP 文件保存失败，请检查保存路径和写入权限。");
+    return;
+  }
+  exportSuccessLabel_->show();
   logMessage(QString("已将 %1 个密码文件导出为 ZIP：%2")
       .arg(items.size()).arg(destination));
+  QMessageBox::information(this, "导出成功", destination);
 }
