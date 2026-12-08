@@ -1,4 +1,3 @@
-<img width="1834" height="1080" alt="图片工作区2" src="https://github.com/user-attachments/assets/1ebcdce4-b21f-4e76-a901-ba9543732230" />
 # encryptTools
 
 跨平台文件加密与图片处理工作台，使用 `C++20 + Qt 6 + OpenSSL 3` 开发，支持 Windows、Ubuntu/Linux 和 macOS。
