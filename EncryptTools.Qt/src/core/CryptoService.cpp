@@ -975,9 +975,25 @@ qint64 CryptoService::headerSize(const QString& path) {
   }
 }
 
+bool CryptoService::needsHeaderUpdate(const QString& path) {
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly)) return false;
+  try {
+    const HeaderInfo header = readHeader(file);
+    return header.version < HeaderVersion ||
+        !(header.flags & HeaderFlagPlaintextLengthKnown) || header.contentType.isEmpty();
+  } catch (...) {
+    return false;
+  }
+}
+
 bool CryptoService::updateHeaderInfo(const QString& path,
                                      const QHash<QByteArray, QString>& passwordFilesByHash,
-                                     QString* error) {
+                                     QString* error, std::function<void(int)> progress) {
+  auto reportProgress = [&progress](int percent) {
+    if (progress) progress(qBound(0, percent, 100));
+  };
+  reportProgress(0);
   auto setError = [&](const QString& message) {
     if (error) *error = message;
     return false;
@@ -991,7 +1007,12 @@ bool CryptoService::updateHeaderInfo(const QString& path,
   } catch (const std::exception& exception) {
     return setError(QString::fromUtf8(exception.what()));
   }
-  if (header.version >= HeaderVersion) return true;
+  if (header.version >= HeaderVersion &&
+      (header.flags & HeaderFlagPlaintextLengthKnown) && !header.contentType.isEmpty())
+  {
+    reportProgress(100);
+    return true;
+  }
 
   header.flags = 0;
   header.plaintextLength = 0;
@@ -1011,7 +1032,20 @@ bool CryptoService::updateHeaderInfo(const QString& path,
     } catch (...) {
       header.flags &= ~HeaderFlagPlaintextLengthKnown;
     }
+  } else if (header.algorithm == Algorithm::AesGcm) {
+    const qint64 payloadSize = input.size() - header.raw.size() - 12;
+    const qint64 blockSize = static_cast<qint64>(CryptoService::BufferSize) + 16;
+    if (payloadSize >= 0) {
+      const qint64 fullBlocks = payloadSize / blockSize;
+      const qint64 remainder = payloadSize % blockSize;
+      if (remainder == 0 || remainder > 16) {
+        header.plaintextLength = fullBlocks * CryptoService::BufferSize +
+            (remainder == 0 ? 0 : remainder - 16);
+        header.flags |= HeaderFlagPlaintextLengthKnown;
+      }
+    }
   }
+  reportProgress(15);
 
   const QList<QList<QByteArray>> layers = header.passwordFileLayers();
   if (layers.isEmpty()) return setError("文件没有可匹配的密码文件信息。");
@@ -1098,6 +1132,8 @@ bool CryptoService::updateHeaderInfo(const QString& path,
     return setError("写入新文件头失败。");
   }
   input.seek(header.raw.size());
+  const qint64 payloadSize = input.size() - header.raw.size();
+  qint64 copied = 0;
   QByteArray buffer(1024 * 1024, '\0');
   while (!input.atEnd()) {
     const qint64 count = input.read(buffer.data(), buffer.size());
@@ -1109,10 +1145,15 @@ bool CryptoService::updateHeaderInfo(const QString& path,
       output.cancelWriting();
       return setError("复制原加密数据失败。");
     }
+    if (count > 0) {
+      copied += count;
+      reportProgress(payloadSize > 0 ? 15 + static_cast<int>(copied * 80 / payloadSize) : 95);
+    }
   }
   input.close();
   if (!output.commit()) return setError("替换加密文件失败。");
   QFile::setPermissions(path, permissions);
+  reportProgress(100);
   return true;
 }
 

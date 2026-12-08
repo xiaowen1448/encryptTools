@@ -49,10 +49,10 @@ int main(int argc, char** argv) {
     expectNear(currentFile.remainingMs(0, 0, 1024, true), 100, 2,
                "current small file should include fixed processing time");
 
-    require(EncryptTools::combinedProgressPercent(1103, 4496, 99, 100) == 24,
-            "combined progress should not show byte-only 99 percent");
-    require(EncryptTools::combinedProgressPercent(1, 2, 99, 100) == 50,
-            "combined progress should respect file progress");
+    require(EncryptTools::combinedProgressPercent(1103, 4496, 99, 100) == 99,
+            "combined progress should follow data progress");
+    require(EncryptTools::combinedProgressPercent(1, 2, 99, 100) == 99,
+            "partial file data should contribute to overall progress");
     require(EncryptTools::combinedProgressPercent(99, 100, 1, 100) == 1,
             "combined progress should respect data progress");
     require(EncryptTools::combinedProgressPercent(5, 10, 0, 0) == 50,

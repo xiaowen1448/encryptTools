@@ -1199,12 +1199,15 @@ void FileWorkspace::applyPaths(const QStringList& paths) {
   scanDialog_->setWindowTitle("加载文件");
   scanDialog_->setWindowModality(Qt::ApplicationModal);
   scanDialog_->setWindowOpacity(0.95);
+  scanDialog_->resize(760, 180);
   auto* scanLayout = new QVBoxLayout(scanDialog_);
   scanLayout->setContentsMargins(20, 16, 20, 16);
   scanLayout->setSpacing(10);
   scanLabel_ = new QLabel("正在扫描文件并检测加密类型…", scanDialog_);
   scanLabel_->setAlignment(Qt::AlignCenter);
   scanLabel_->setWordWrap(true);
+  scanLabel_->setTextFormat(Qt::PlainText);
+  scanLabel_->setMinimumWidth(680);
   scanBar_ = new QProgressBar(scanDialog_);
   scanBar_->setFixedHeight(qMax(8, scanBar_->fontMetrics().height() * 2 / 3));
   scanBar_->setRange(0, 0);
@@ -1343,6 +1346,16 @@ QString FileWorkspace::displayEncryptionStatus(int displayIndex) const {
   const DisplayRow& row = displayRows_.at(displayIndex);
   const int total = row.fileIndices.size();
   const int encrypted = displayEncryptedCount(displayIndex);
+  bool hasLegacy = false;
+  bool hasUpdated = false;
+  for (int fileIndex : row.fileIndices) {
+    const QString& path = rowPaths_.at(fileIndex);
+    if (!encryptedFiles_.contains(path)) continue;
+    if (updatedHeaderFiles_.contains(path)) hasUpdated = true;
+    else if (EncryptTools::CryptoService::headerVersion(path) < 10) hasLegacy = true;
+  }
+  if (hasLegacy) return "旧版";
+  if (hasUpdated) return "已更新";
   if (total > 0 && encrypted == total) return "已加密";
   if (encrypted > 0) return "部分加密";
   return "未加密";
@@ -1489,6 +1502,7 @@ void FileWorkspace::onScanFinished(const QStringList& files, const QStringList& 
     rebuildDisplayRows();
     encryptedFiles_.clear();
     decryptedFiles_.clear();
+    updatedHeaderFiles_.clear();
     fileStates_.clear();
     for (const QString& path : encryptedFiles) encryptedFiles_.insert(path);
     const QString suffix = suffixCombo_->currentText().trimmed();
@@ -2147,13 +2161,16 @@ void FileWorkspace::updateFileActiveOutput(int index, const QString& outputPath)
 }
 
 void FileWorkspace::updateFileStatus(int index, const QString& status) {
+  if (status == "已更新" && index >= 0 && index < rowPaths_.size())
+    updatedHeaderFiles_.insert(rowPaths_.at(index));
   fileStates_[index] = qMakePair(fileStates_.value(index, qMakePair(0, QString())).first, status);
   updateFileCounts();
   const int displayIndex = displayRowForFile(index);
   const int pageStart = currentPage_ * pageSize_;
   if (displayIndex < pageStart || displayIndex >= pageStart + table_->rowCount()) return;
   const int row = displayIndex - pageStart;
-  const QString statusText = displayEncryptionStatus(displayIndex);
+  const QString statusText = taskKind_ == TaskKind::HeaderUpdate
+      ? status : displayEncryptionStatus(displayIndex);
   if (QTableWidgetItem* item = table_->item(row, 4)) {
     item->setText(statusText);
     item->setToolTip(statusText);
@@ -2252,8 +2269,8 @@ void FileWorkspace::updateOverallProgress(int completed, int total, qint64 compl
   }
   const int displayCompleted = qBound(0, completed, total);
   if (taskKind_ == TaskKind::FileCrypto) {
-    totalProgressLabel_->setText(QString("文件 %1/%2 · 预计剩余 %3")
-        .arg(displayCompleted).arg(total).arg(estimate));
+    totalProgressLabel_->setText(QString("文件 %1/%2（%3%）· 预计剩余 %4")
+        .arg(displayCompleted).arg(total).arg(combinedPercent).arg(estimate));
   } else {
     totalProgressLabel_->setText(QString("文件 %1/%2（%3%） · 数据 %4% · 综合 %5% · 剩余 %6")
         .arg(displayCompleted).arg(total).arg(filePercent).arg(dataPercent)
@@ -2347,6 +2364,7 @@ void FileWorkspace::clearList() {
   taskElapsedMs_ = 0;
   encryptedFiles_.clear();
   decryptedFiles_.clear();
+  updatedHeaderFiles_.clear();
   fileValidation_.clear();
   fileStates_.clear();
   fileActiveOutputs_.clear();
@@ -2430,17 +2448,27 @@ void FileWorkspace::updateHeaderInfos() {
     for (int index = 0; index < files.size(); ++index) {
       if (cancelRequested_.load()) break;
       const QString& file = files.at(index);
-      if (!EncryptTools::CryptoService::isWxEncryptedFile(file) ||
-          EncryptTools::CryptoService::headerVersion(file) >= 10) {
+      if (!EncryptTools::CryptoService::isWxEncryptedFile(file)) {
+        ++skipped;
+      } else if (!EncryptTools::CryptoService::needsHeaderUpdate(file)) {
         ++skipped;
       } else {
         QString error;
-        if (EncryptTools::CryptoService::updateHeaderInfo(file, passwordFilesByHash, &error)) {
+        emit fileStatusChanged(index, "正在更新");
+        const bool updateSucceeded = EncryptTools::CryptoService::updateHeaderInfo(
+            file, passwordFilesByHash, &error, [this, index](int percent) {
+          emit fileProgressChanged(index, percent);
+        });
+        if (updateSucceeded) {
           ++updated;
+          emit fileProgressChanged(index, 100);
+          emit fileStatusChanged(index, "已更新");
           emit logMessage(QString("已更新加密文件信息: %1").arg(file));
         } else {
           if (error.contains("不匹配") || error.contains("没有可匹配")) ++skipped;
           else ++failed;
+          emit fileStatusChanged(index, error.contains("不匹配") || error.contains("没有可匹")
+              ? "已跳过" : "更新失败");
           emit logMessage(QString("跳过: %1 (%2)").arg(file, error));
         }
       }
@@ -2656,6 +2684,7 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
   }
 
   if (!resume) {
+    updatedHeaderFiles_.clear();
     taskFiles_ = files;
     taskFileSizes_.resize(files.size());
     for (int index = 0; index < files.size(); ++index)

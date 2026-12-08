@@ -173,6 +173,7 @@ private:
   QList<DisplayRow> displayRows_;
   QSet<QString> encryptedFiles_;
   QSet<QString> decryptedFiles_;
+  QSet<QString> updatedHeaderFiles_;
   QHash<int, QString> fileValidation_;
   QHash<int, QPair<int, QString>> fileStates_;
   QHash<int, QString> fileActiveOutputs_;

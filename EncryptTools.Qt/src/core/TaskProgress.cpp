@@ -103,7 +103,7 @@ int combinedProgressPercent(int completedFiles, int totalFiles,
   if (boundedCompletedFiles >= totalFiles &&
       (totalBytes <= 0 || boundedCompletedBytes >= totalBytes))
     return 100;
-  return qBound(0, static_cast<int>(std::min(filePercent, dataPercent)), 100);
+  return qBound(0, static_cast<int>(dataPercent), 100);
 }
 
 }

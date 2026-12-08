@@ -40,9 +40,11 @@ public:
   static bool matchesPasswordFile(const QString& path, const QByteArray& passwordFileHash);
   static int headerVersion(const QString& path);
   static qint64 headerSize(const QString& path);
+  static bool needsHeaderUpdate(const QString& path);
   static bool updateHeaderInfo(const QString& path,
                                const QHash<QByteArray, QString>& passwordFilesByHash,
-                               QString* error = nullptr);
+                               QString* error = nullptr,
+                               std::function<void(int)> progress = {});
   static ResumeSnapshot prepareResume(const QString& inputPath, const QString& outputPath,
                                       bool encrypt);
 
