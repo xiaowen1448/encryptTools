@@ -130,6 +130,7 @@ private:
   void copyRowText(int row);
   void showFileDetails(int row);
   void showPasswordFileDetails(int row);
+  void updatePasswordDetailsPopupPosition();
   void showFolderProgress(int row);
   void updateFolderProgressPopupPosition();
   bool loadNextFolderProgressRows();
@@ -159,6 +160,7 @@ private:
   QPushButton* updateHeaderButton_;
   QPushButton* cancelButton_;
   QPointer<QDialog> passwordDetailsPopup_;
+  QPoint passwordDetailsPopupPosition_;
   QPointer<QDialog> folderProgressPopup_;
   QPointer<QTableWidget> folderProgressTable_;
   QHash<int, int> folderProgressRows_;

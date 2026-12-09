@@ -613,8 +613,10 @@ bool FileWorkspace::eventFilter(QObject* watched, QEvent* event) {
     updateFolderProgressPopupPosition();
   }
   if (watched == window() &&
-      (event->type() == QEvent::Resize || event->type() == QEvent::Move))
+      (event->type() == QEvent::Resize || event->type() == QEvent::Move)) {
+    updatePasswordDetailsPopupPosition();
     updateFolderProgressPopupPosition();
+  }
   if ((watched == table_ || watched == table_->viewport()) &&
       (event->type() == QEvent::Resize || event->type() == QEvent::Move)) {
     QTimer::singleShot(0, this, [this] { fitColumnsToViewport(); });

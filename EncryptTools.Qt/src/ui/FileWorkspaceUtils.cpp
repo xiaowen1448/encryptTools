@@ -1,5 +1,4 @@
 #include "FileWorkspaceCommon.h"
-#include <QSvgRenderer>
 
 namespace FileWorkspaceUtils {
 
@@ -66,21 +65,11 @@ QIcon fileTypeIcon(const QString& typeText) {
 }
 
 QPixmap mixedEncryptionPixmap(int iconSize) {
-  if (iconSize <= 0) return {};
-  const int renderScale = 4;
-  QPixmap combined(iconSize * 2 * renderScale, iconSize * renderScale);
-  combined.setDevicePixelRatio(renderScale);
-  combined.fill(Qt::transparent);
-  QPainter painter(&combined);
-  QSvgRenderer locked(QStringLiteral(":/icons/locks/locked.svg"));
-  QSvgRenderer unlocked(QStringLiteral(":/icons/locks/unlocked.svg"));
-  locked.render(&painter, QRectF(0, 0, iconSize, iconSize));
-  unlocked.render(&painter, QRectF(iconSize, 0, iconSize, iconSize));
-  return combined;
+  return QIcon(":/icons/locks/mixed.svg").pixmap(iconSize * 2, iconSize);
 }
 
 QIcon mixedEncryptionIcon() {
-  return QIcon(mixedEncryptionPixmap(32));
+  return QIcon(":/icons/locks/mixed.svg");
 }
 
 bool hasEncryptionSuffix(const QString& path, const QString& suffix) {

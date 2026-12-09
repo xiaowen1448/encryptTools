@@ -20,6 +20,7 @@
     <file>icons/ico/file-types/password-key.ico</file>
     <file>icons/ico/status/check-ok.ico</file>
     <file>icons/locks/locked.svg</file>
+    <file>icons/locks/mixed.svg</file>
     <file>icons/locks/unlocked.svg</file>
   </qresource>
 </RCC>

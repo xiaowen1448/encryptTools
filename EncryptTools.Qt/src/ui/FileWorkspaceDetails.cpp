@@ -1,5 +1,6 @@
 #include "FileWorkspaceCommon.h"
 #include <QScreen>
+#include <QScrollArea>
 
 void FileWorkspace::showFileDetails(int row) {
   const int displayIndex = currentPage_ * pageSize_ + row;
@@ -135,6 +136,9 @@ void FileWorkspace::showPasswordFileDetails(int row) {
     dialog->setAttribute(Qt::WA_ShowWithoutActivating);
     auto* layout = new QVBoxLayout(dialog);
     layout->setContentsMargins(8, 6, 8, 6);
+    auto* scrollArea = new QScrollArea(dialog);
+    scrollArea->setWidgetResizable(true);
+    scrollArea->setFrameShape(QFrame::NoFrame);
     auto* label = new QLabel(lines.join("\n\n"), dialog);
     label->setWordWrap(true);
     label->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -142,19 +146,20 @@ void FileWorkspace::showPasswordFileDetails(int row) {
     label->setStyleSheet(
         "background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;"
         "border-radius:4px;padding:6px 8px;");
-    layout->addWidget(label);
+    scrollArea->setWidget(label);
+    layout->addWidget(scrollArea);
     dialog->installEventFilter(this);
     dialog->adjustSize();
-    const QRect bounds = window()->frameGeometry();
-    const QPoint desired = QCursor::pos() + QPoint(12, 12);
-    const int maxX = qMax(bounds.left() + 4,
-        bounds.right() - dialog->width() - 4);
-    const int maxY = qMax(bounds.top() + 4,
-        bounds.bottom() - dialog->height() - 4);
-    dialog->move(qBound(bounds.left() + 4, desired.x(), maxX),
-                 qBound(bounds.top() + 4, desired.y(), maxY));
+    passwordDetailsPopupPosition_ = QCursor::pos() + QPoint(12, 12);
+    updatePasswordDetailsPopupPosition();
     dialog->show();
     return label;
+  };
+
+  auto updatePopup = [this] {
+    if (!passwordDetailsPopup_) return;
+    passwordDetailsPopup_->adjustSize();
+    updatePasswordDetailsPopupPosition();
   };
 
   if (displayRow.isDirectory) {
@@ -168,7 +173,7 @@ void FileWorkspace::showPasswordFileDetails(int row) {
     QPointer<QLabel> loadingLabel = showPopup(
         {QString("文件夹：%1").arg(folderName), "正在加载密码文件信息…"});
     QThreadPool::globalInstance()->start(
-        [this, encryptedPaths, folderName, passwordIndex, loadingLabel] {
+        [this, encryptedPaths, folderName, passwordIndex, loadingLabel, updatePopup] {
     QSet<QByteArray> seenHashes;
     QStringList lines;
     lines.append(QString("文件夹：%1").arg(folderName));
@@ -193,11 +198,10 @@ void FileWorkspace::showPasswordFileDetails(int row) {
       }
     }
     if (seenHashes.isEmpty()) lines.append("该文件夹没有可显示的密码文件信息。");
-    QMetaObject::invokeMethod(this, [this, lines, loadingLabel] {
+    QMetaObject::invokeMethod(this, [this, lines, loadingLabel, updatePopup] {
       if (!loadingLabel) return;
       loadingLabel->setText(lines.join("\n\n"));
-      if (auto* dialog = qobject_cast<QDialog*>(loadingLabel->parentWidget()))
-        dialog->adjustSize();
+      updatePopup();
     }, Qt::QueuedConnection);
     });
     return;
@@ -233,6 +237,22 @@ void FileWorkspace::showPasswordFileDetails(int row) {
   }
 
   showPopup(lines);
+}
+
+void FileWorkspace::updatePasswordDetailsPopupPosition() {
+  if (!passwordDetailsPopup_ || !window()) return;
+  QDialog* dialog = passwordDetailsPopup_.data();
+  const QRect bounds(window()->mapToGlobal(QPoint(0, 0)), window()->size());
+  const QSize maximumSize(qMax(0, bounds.width() - 16),
+                          qMax(0, bounds.height() - 16));
+  dialog->resize(qMin(dialog->width(), maximumSize.width()),
+                 qMin(dialog->height(), maximumSize.height()));
+  const int maxX = qMax(bounds.left() + 8,
+      bounds.right() - 8 - dialog->width());
+  const int maxY = qMax(bounds.top() + 8,
+      bounds.bottom() - 8 - dialog->height());
+  dialog->move(qBound(bounds.left() + 8, passwordDetailsPopupPosition_.x(), maxX),
+               qBound(bounds.top() + 8, passwordDetailsPopupPosition_.y(), maxY));
 }
 
 void FileWorkspace::showFolderProgress(int row) {
@@ -277,9 +297,9 @@ void FileWorkspace::showFolderProgress(int row) {
       "border-right:1px solid #cbd5e1; border-bottom:1px solid #e2e8f0; "
       "padding:8px; font-weight:600; }"
       "QHeaderView::section:last { border-right:0; }"
-      "QProgressBar { border:none; background:#e2e8f0; border-radius:3px; "
-      "color:#334155; text-align:center; font-size:11px; }"
-      "QProgressBar::chunk { background:#059669; border-radius:3px; }");
+      "QProgressBar { border:none; background:#e2e8f0; border-radius:4px; "
+      "color:#334155; text-align:center; }"
+      "QProgressBar::chunk { background:#059669; border-radius:4px; }");
   layout->addWidget(progressTable);
   progressTable->setRowCount(1);
   progressTable->setItem(0, 0, new QTableWidgetItem("正在加载文件进度…"));
@@ -426,7 +446,7 @@ bool FileWorkspace::loadNextFolderProgressRows() {
     auto* progressBar = new QProgressBar(folderProgressTable_);
     progressBar->setRange(0, 100);
     progressBar->setTextVisible(true);
-    progressBar->setFixedHeight(18);
+    progressBar->setFixedHeight(qMax(8, table_->fontMetrics().height() * 2 / 3));
     folderProgressTable_->setCellWidget(row, 2, progressBar);
     updateFolderProgressRow(fileIndex, true);
   }
