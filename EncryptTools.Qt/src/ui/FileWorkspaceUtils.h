@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QIcon>
+#include <QPixmap>
 #include <QString>
 #include <QStringList>
 
@@ -15,6 +16,7 @@ double systemCpuLoad();
 QString sizeText(qint64 bytes);
 QString completedTypeText(const QString& status, bool encrypt);
 QIcon fileTypeIcon(const QString& typeText);
+QPixmap mixedEncryptionPixmap(int iconSize);
 QIcon mixedEncryptionIcon();
 bool hasEncryptionSuffix(const QString& path, const QString& suffix);
 QStringList discover(const QStringList& roots, bool recursive,

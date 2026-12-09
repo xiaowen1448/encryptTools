@@ -1,4 +1,5 @@
 #include "FileWorkspaceCommon.h"
+#include <QSvgRenderer>
 
 namespace FileWorkspaceUtils {
 
@@ -58,21 +59,28 @@ QString completedTypeText(const QString& status, bool encrypt) {
 
 QIcon fileTypeIcon(const QString& typeText) {
   if (typeText.contains("已加密") || typeText.contains("旧版") || typeText.contains("已更新"))
-    return QIcon(":/icons/ico/status/locked.ico");
+    return QIcon(":/icons/locks/locked.svg");
   if (typeText.contains("未加密") || typeText.contains("已解密"))
-    return QIcon(":/icons/ico/status/unlocked.ico");
+    return QIcon(":/icons/locks/unlocked.svg");
   return {};
 }
 
-QIcon mixedEncryptionIcon() {
-  QPixmap combined(32, 16);
+QPixmap mixedEncryptionPixmap(int iconSize) {
+  if (iconSize <= 0) return {};
+  const int renderScale = 4;
+  QPixmap combined(iconSize * 2 * renderScale, iconSize * renderScale);
+  combined.setDevicePixelRatio(renderScale);
   combined.fill(Qt::transparent);
   QPainter painter(&combined);
-  const QPixmap locked = QIcon(":/icons/ico/status/locked.ico").pixmap(16, 16);
-  const QPixmap unlocked = QIcon(":/icons/ico/status/unlocked.ico").pixmap(16, 16);
-  painter.drawPixmap(0, 0, locked);
-  painter.drawPixmap(16, 0, unlocked);
-  return QIcon(combined);
+  QSvgRenderer locked(QStringLiteral(":/icons/locks/locked.svg"));
+  QSvgRenderer unlocked(QStringLiteral(":/icons/locks/unlocked.svg"));
+  locked.render(&painter, QRectF(0, 0, iconSize, iconSize));
+  unlocked.render(&painter, QRectF(iconSize, 0, iconSize, iconSize));
+  return combined;
+}
+
+QIcon mixedEncryptionIcon() {
+  return QIcon(mixedEncryptionPixmap(32));
 }
 
 bool hasEncryptionSuffix(const QString& path, const QString& suffix) {

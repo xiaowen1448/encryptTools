@@ -19,7 +19,7 @@
     <file>icons/ico/file-types/folder.ico</file>
     <file>icons/ico/file-types/password-key.ico</file>
     <file>icons/ico/status/check-ok.ico</file>
-    <file>icons/ico/status/locked.ico</file>
-    <file>icons/ico/status/unlocked.ico</file>
+    <file>icons/locks/locked.svg</file>
+    <file>icons/locks/unlocked.svg</file>
   </qresource>
 </RCC>

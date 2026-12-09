@@ -37,16 +37,17 @@ public:
     if (option.state & QStyle::State_Selected)
       painter->fillRect(option.rect, option.palette.highlight());
 
-    const int iconSize = option.fontMetrics.height();
-    const QPixmap locked = QIcon(":/icons/ico/status/locked.ico").pixmap(iconSize, iconSize);
-    const QPixmap unlocked = QIcon(":/icons/ico/status/unlocked.ico").pixmap(iconSize, iconSize);
+    const auto* view = qobject_cast<const QAbstractItemView*>(option.widget);
+    const int iconSize = view ? view->iconSize().width()
+                              : option.fontMetrics.height() + 4;
+    const QPixmap mixed = FileWorkspaceUtils::mixedEncryptionPixmap(iconSize);
+    const int mixedWidth = mixed.deviceIndependentSize().width();
     const int left = option.rect.left() + 4;
     const int top = option.rect.top() + (option.rect.height() - iconSize) / 2;
     painter->save();
-    painter->drawPixmap(left, top, locked);
-    painter->drawPixmap(left + iconSize + 2, top, unlocked);
-    const QRect textRect(left + iconSize * 2 + 6, option.rect.top(),
-                         qMax(0, option.rect.right() - left - iconSize * 2 - 6),
+    painter->drawPixmap(left, top, mixed);
+    const QRect textRect(left + mixedWidth + 6, option.rect.top(),
+                         qMax(0, option.rect.right() - left - mixedWidth - 6),
                          option.rect.height());
     const QPalette::ColorRole role = option.state & QStyle::State_Selected
         ? QPalette::HighlightedText : QPalette::Text;
@@ -371,7 +372,7 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   tablePageLayout->setContentsMargins(0, 0, 0, 0);
   tablePageLayout->setSpacing(0);
   table_ = new QTableWidget(0, 7, tablePage);
-  table_->setIconSize(QSize(table_->fontMetrics().height(), table_->fontMetrics().height()));
+  table_->setIconSize(QSize(22, 22));
   table_->setItemDelegateForColumn(5, new ProgressBarDelegate(table_));
   table_->setItemDelegateForColumn(4, new EncryptionStatusDelegate(table_));
   table_->setHorizontalHeaderLabels({"名称", "路径", "大小", "类型", "状态", "进度", "密码文件"});
@@ -536,6 +537,7 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   };
   workspaceSplitter_->installEventFilter(this);
   contentSplitter_->installEventFilter(this);
+  window()->installEventFilter(this);
   connect(workspaceSplitter_, &QSplitter::splitterMoved, this,
           [updateCollapseButtonPosition] { updateCollapseButtonPosition(); });
   QTimer::singleShot(0, this, updateCollapseButtonPosition);
@@ -556,8 +558,10 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
           [this](const QList<int>& indices, const QString& status) {
     taskDirty_ = true;
     QSet<int> affectedRows;
-    for (int index : indices)
+    for (int index : indices) {
       fileStates_[index] = qMakePair(100, status);
+      updateFolderProgressRow(index, true);
+    }
     for (int index : indices) {
       const int displayIndex = displayRowForFile(index);
       const int pageStart = currentPage_ * pageSize_;

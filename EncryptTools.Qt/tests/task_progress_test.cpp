@@ -53,6 +53,11 @@ int main(int argc, char** argv) {
             "combined progress should follow data progress");
     require(EncryptTools::combinedProgressPercent(1, 2, 99, 100) == 99,
             "partial file data should contribute to overall progress");
+    require(EncryptTools::combinedProgressPercent(77, 100, 99, 100) == 99,
+            "skipped files must not reduce overall data progress");
+    require(EncryptTools::combinedProgressPercent(8515, 8545, 174625779984,
+                                                   230289129173) == 75,
+            "skipped file bytes must count toward overall progress");
     require(EncryptTools::combinedProgressPercent(99, 100, 1, 100) == 1,
             "combined progress should respect data progress");
     require(EncryptTools::combinedProgressPercent(5, 10, 0, 0) == 50,

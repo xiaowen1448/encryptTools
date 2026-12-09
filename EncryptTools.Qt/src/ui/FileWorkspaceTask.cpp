@@ -392,7 +392,7 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
       }
       qint64 totalBytes = 0;
       for (int index = 0; index < files.size(); ++index) {
-        if (processable.at(index)) totalBytes += fileSizes.at(index);
+        totalBytes += fileSizes.at(index);
       }
       QVector<qint64> suffixBytes(files.size() + 1, 0);
       for (int index = files.size() - 1; index >= 0; --index)
@@ -401,9 +401,8 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
       qint64 completedBytesBefore = 0;
       int completedProcessableBefore = 0;
       for (int index = 0; index < startIndex; ++index) {
-        if (!processable.at(index)) continue;
-        ++completedProcessableBefore;
         completedBytesBefore += fileSizes.at(index);
+        if (processable.at(index)) ++completedProcessableBefore;
       }
       EncryptTools::TaskEtaEstimator etaEstimator;
       int remainingProcessableFiles = 0;
@@ -465,11 +464,12 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
         emit overallProgressChanged(completed.load(), files.size(), completedProcessable.load(),
             completedBytes.load(), totalBytes, elapsedBefore + processingElapsed, remainingMs);
       };
-      auto finishFile = [&](int index, qint64 fileSize, bool wasSkipped) {
+      auto finishFile = [&](int index, qint64 fileSize, qint64 accountedBytes,
+                            bool wasSkipped) {
         if (wasSkipped) skipped.fetch_add(1);
         completed.fetch_add(1);
         completedProcessable.fetch_add(1);
-        completedBytes.fetch_add(fileSize);
+        completedBytes.fetch_add(qMax<qint64>(0, fileSize - accountedBytes));
         emit taskPositionChanged(completed.load());
         reportOverallParallel(estimateRemainingParallel(index + 1, remainingFiles.load(), 0, false));
       };
@@ -514,6 +514,7 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
         if (!skipStatus.isEmpty()) {
           skipBatches[skipStatus].append(index);
           completed.fetch_add(1);
+          completedBytes.fetch_add(fileSizes.at(index));
           if (skipBatches[skipStatus].size() >= 256) flushSkipBatch(skipStatus);
           if (++classifiedSinceReport >= 256) {
             classifiedSinceReport = 0;
@@ -573,12 +574,19 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
         if (resumeSnapshot.valid)
           emit logMessage(QString("检测到有效断点，从 %1/%2 字节继续。")
               .arg(fileProcessed).arg(fileSize));
+        qint64 accountedBytes = qBound<qint64>(0, fileProcessed,
+            qMax<qint64>(0, fileSize));
+        completedBytes.fetch_add(accountedBytes);
 
         QElapsedTimer fileTimer;
         fileTimer.start();
         qint64 lastFileReportMs = 0;
         auto reportProgress = [&](qint64 bytes) {
           fileProcessed += bytes;
+          const qint64 newlyAccounted = qMin<qint64>(qMax<qint64>(0, bytes),
+              qMax<qint64>(0, fileSize - accountedBytes));
+          accountedBytes += newlyAccounted;
+          completedBytes.fetch_add(newlyAccounted);
           const int value = fileSize > 0
               ? static_cast<int>(qMin<qint64>(100, fileProcessed * 100 / fileSize)) : 0;
           const qint64 now = elapsedTimer.elapsed();
@@ -709,7 +717,7 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
                 emit filePathChanged(index, file, currentInput);
               emit fileProgressChanged(index, 100);
               emit fileStatusChanged(index, layerFailureStatus);
-              finishFile(index, fileSize, true);
+              finishFile(index, fileSize, accountedBytes, true);
               return;
             }
           }
@@ -723,7 +731,7 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
           emit fileActiveOutputChanged(index, QString());
           emit fileProgressChanged(index, 100);
           emit fileStatusChanged(index, "已完成");
-          finishFile(index, fileSize, false);
+          finishFile(index, fileSize, accountedBytes, false);
         } catch (const std::exception& error) {
           const QString errorText = QString::fromUtf8(error.what());
           if (!encrypt && finalOutput.compare(file, Qt::CaseInsensitive) != 0 &&
@@ -744,12 +752,12 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
                            errorText.contains("完整性校验") || errorText.contains("解密失败"))) {
             emit fileStatusChanged(index, "密码文件错误");
             emit logMessage(QString("密码文件错误，已跳过: %1 (%2)").arg(file, errorText));
-            finishFile(index, fileSize, true);
+            finishFile(index, fileSize, accountedBytes, true);
             return;
           }
           emit fileStatusChanged(index, "失败");
           emit logMessage(QString("失败: %1 (%2)").arg(file, errorText));
-          finishFile(index, fileSize, false);
+          finishFile(index, fileSize, accountedBytes, false);
         }
       };
 

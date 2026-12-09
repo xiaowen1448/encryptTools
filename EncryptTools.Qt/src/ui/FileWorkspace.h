@@ -131,6 +131,8 @@ private:
   void showFileDetails(int row);
   void showPasswordFileDetails(int row);
   void showFolderProgress(int row);
+  void updateFolderProgressPopupPosition();
+  bool loadNextFolderProgressRows();
   void updateFolderProgressRow(int fileIndex, bool updateMetadata = false);
   void refreshFolderProgressPopup();
   void loadSettings();
@@ -161,6 +163,9 @@ private:
   QPointer<QTableWidget> folderProgressTable_;
   QHash<int, int> folderProgressRows_;
   QList<int> folderProgressFileIndices_;
+  QList<int> folderProgressLoadIndices_;
+  int folderProgressLoadOffset_ = 0;
+  bool folderProgressLoading_ = false;
   int folderProgressDisplayIndex_ = -1;
   qint64 lastFolderProgressUpdateMs_ = 0;
   QLabel* completionLabel_ = nullptr;

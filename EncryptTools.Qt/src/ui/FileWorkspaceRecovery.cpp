@@ -209,26 +209,34 @@ bool FileWorkspace::loadTaskProgress(const QString& filePath) {
     totalProgressLabel_->show();
     qint64 totalBytes = 0;
     qint64 completedBytes = 0;
+    int completedDataFiles = 0;
     for (int index = 0; index < taskFiles_.size(); ++index) {
       const qint64 fileSize = taskFileSizes_.value(index, 0);
       totalBytes += fileSize;
       const auto stateIt = fileStates_.constFind(index);
       if (stateIt == fileStates_.cend()) {
         if (index < taskCompleted_) completedBytes += fileSize;
+        if (index < taskCompleted_) ++completedDataFiles;
         continue;
       }
       const int progress = stateIt->first;
       const QString& status = stateIt->second;
-      const bool completed = status == "已完成" ||
-          (lastEncrypt_ && status == "已加密-跳过") ||
-          (!lastEncrypt_ && status == "跳过");
+      const bool skipped = status == "已加密-跳过" || status == "跳过" ||
+          status == "临时文件-跳过" || status == "密码文件缺失";
+      if (skipped) {
+        completedBytes += fileSize;
+        continue;
+      }
+      const bool completed = status == "已完成" || status == "失败" ||
+          status == "密码文件错误" || status == "解密失败";
       if (completed) {
         completedBytes += fileSize;
+        ++completedDataFiles;
       } else if (status == "已停止" || status == "处理中") {
         completedBytes += fileSize * progress / 100;
       }
     }
-    updateOverallProgress(taskCompleted_, taskFiles_.size(), taskCompleted_, completedBytes,
+    updateOverallProgress(taskCompleted_, taskFiles_.size(), completedDataFiles, completedBytes,
         totalBytes, taskElapsedMs_, -1);
   } else {
     progressPanel_->hide();

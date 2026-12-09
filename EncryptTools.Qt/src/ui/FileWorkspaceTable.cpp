@@ -596,6 +596,9 @@ bool FileWorkspace::eventFilter(QObject* watched, QEvent* event) {
     folderProgressRows_.clear();
     folderProgressFileIndices_.clear();
     folderProgressDisplayIndex_ = -1;
+    folderProgressLoadIndices_.clear();
+    folderProgressLoadOffset_ = 0;
+    folderProgressLoading_ = false;
     return true;
   }
   if ((watched == workspaceSplitter_ || watched == contentSplitter_) &&
@@ -607,9 +610,16 @@ bool FileWorkspace::eventFilter(QObject* watched, QEvent* event) {
                           (contentSplitter_->width() - collapseButton_->width()) / 2,
                           buttonY);
     collapseButton_->raise();
+    updateFolderProgressPopupPosition();
   }
-  if ((watched == table_ || watched == table_->viewport()) && event->type() == QEvent::Resize)
+  if (watched == window() &&
+      (event->type() == QEvent::Resize || event->type() == QEvent::Move))
+    updateFolderProgressPopupPosition();
+  if ((watched == table_ || watched == table_->viewport()) &&
+      (event->type() == QEvent::Resize || event->type() == QEvent::Move)) {
     QTimer::singleShot(0, this, [this] { fitColumnsToViewport(); });
+    updateFolderProgressPopupPosition();
+  }
   if (watched == table_->horizontalHeader()->viewport() &&
       event->type() == QEvent::MouseButtonRelease) {
     const auto* mouseEvent = static_cast<QMouseEvent*>(event);
@@ -718,6 +728,7 @@ void FileWorkspace::updateFileStatus(int index, const QString& status) {
   if (status == "已更新" && index >= 0 && index < rowPaths_.size())
     legacyHeaderFiles_.remove(rowPaths_.at(index));
   fileStates_[index] = qMakePair(fileStates_.value(index, qMakePair(0, QString())).first, status);
+  updateFolderProgressRow(index, true);
   refreshFolderProgressPopup();
   updateFileCounts();
   const int displayIndex = displayRowForFile(index);
@@ -793,46 +804,29 @@ void FileWorkspace::updateOverallProgress(int completed, int total, int complete
   const int dataPercent = progressTotal > 0
       ? static_cast<int>(static_cast<double>(progressDone) * 100.0 / progressTotal)
       : filePercent;
-  int combinedPercent = filePercent;
-  if (useBytes) {
-    const int skippedFiles = qBound(0, completed - completedDataFiles, total);
-    const int remainingFiles = qMax(0, total - skippedFiles);
-    const double skippedPercent = total > 0 ? skippedFiles * 100.0 / total : 0.0;
-    const double dataContribution = remainingFiles > 0
-        ? dataPercent * remainingFiles / total : 0.0;
-    combinedPercent = qBound(0, static_cast<int>(skippedPercent + dataContribution), 100);
-  }
+  const int combinedPercent = useBytes
+      ? EncryptTools::combinedProgressPercent(completedDataFiles, total,
+          completedBytes, totalBytes)
+      : filePercent;
   totalProgress_->setValue(combinedPercent);
   QString estimate = "--:--";
   const bool allFilesCompleted = total > 0 && completed >= total;
   const bool allBytesCompleted = !useBytes || completedBytes >= totalBytes;
   if (allFilesCompleted && allBytesCompleted) {
     estimate = "已完成";
-  } else if (taskKind_ == TaskKind::FileCrypto) {
-    qint64 estimatedRemainingMs = -1;
-    if (useBytes && completedBytes > 0 && elapsedMilliseconds > 0) {
-      estimatedRemainingMs = static_cast<qint64>(
-          static_cast<double>(progressTotal - progressDone) * elapsedMilliseconds / completedBytes);
-    } else if (!useBytes && completedDataFiles > 0 && elapsedMilliseconds > 0) {
-      estimatedRemainingMs = elapsedMilliseconds * qMax(0, total - completedDataFiles) /
-                             completedDataFiles;
-    }
-    if (estimatedRemainingMs >= 0) {
-      const int safeMilliseconds = static_cast<int>(qMin<qint64>(
-          estimatedRemainingMs, std::numeric_limits<int>::max()));
-      estimate = QTime(0, 0).addMSecs(qMax(1000, safeMilliseconds)).toString("HH:mm:ss");
-    }
   } else if (remainingMilliseconds >= 0) {
     const int safeMilliseconds = static_cast<int>(qMin<qint64>(
         remainingMilliseconds, std::numeric_limits<int>::max()));
-    estimate = QTime(0, 0).addMSecs(safeMilliseconds).toString("HH:mm:ss");
-  } else if (total > 0) {
-    estimate = "计算中";
+    estimate = QTime(0, 0).addMSecs(qMax(1000, safeMilliseconds)).toString("HH:mm:ss");
   }
   const int displayCompleted = qBound(0, completed, total);
   if (taskKind_ == TaskKind::FileCrypto) {
-    totalProgressLabel_->setText(QString("文件 %1/%2（%3%）· 预计剩余 %4")
-        .arg(displayCompleted).arg(total).arg(combinedPercent).arg(estimate));
+    const QString filePercentText = total > 0
+        ? QString::number(100.0 * displayCompleted / total, 'f', 1)
+        : QString("0.0");
+    totalProgressLabel_->setText(QString("文件 %1/%2（%3%）· 总进度 %4% · 预计剩余 %5")
+        .arg(displayCompleted).arg(total).arg(filePercentText)
+        .arg(combinedPercent).arg(estimate));
   } else {
     totalProgressLabel_->setText(QString("文件 %1/%2（%3%） · 数据 %4% · 综合 %5% · 剩余 %6")
         .arg(displayCompleted).arg(total).arg(filePercent).arg(dataPercent)

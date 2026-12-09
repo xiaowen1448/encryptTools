@@ -243,6 +243,9 @@ void FileWorkspace::showFolderProgress(int row) {
   if (folderProgressPopup_) folderProgressPopup_->deleteLater();
   folderProgressRows_.clear();
   folderProgressFileIndices_.clear();
+  folderProgressLoadIndices_.clear();
+  folderProgressLoadOffset_ = 0;
+  folderProgressLoading_ = false;
   folderProgressFileIndices_.append(-1);
   folderProgressDisplayIndex_ = displayIndex;
 
@@ -283,12 +286,15 @@ void FileWorkspace::showFolderProgress(int row) {
   progressTable->setSpan(0, 0, 1, 3);
 
   QPointer<QDialog> guard = dialog;
-  connect(dialog, &QDialog::destroyed, this, [this, guard] {
-    if (guard) return;
+  connect(dialog, &QDialog::destroyed, this, [this] {
+    if (folderProgressPopup_) return;
     folderProgressTable_.clear();
     folderProgressRows_.clear();
     folderProgressFileIndices_.clear();
     folderProgressDisplayIndex_ = -1;
+    folderProgressLoadIndices_.clear();
+    folderProgressLoadOffset_ = 0;
+    folderProgressLoading_ = false;
   });
   dialog->installEventFilter(this);
   auto* hideTimer = new QTimer(dialog);
@@ -297,18 +303,58 @@ void FileWorkspace::showFolderProgress(int row) {
     if (!dialog->rect().contains(dialog->mapFromGlobal(QCursor::pos()))) dialog->deleteLater();
   });
   QTimer::singleShot(800, dialog, [hideTimer] { hideTimer->start(); });
-  const QRect bounds = screen()->availableGeometry();
-  const QPoint progressOrigin = table_->viewport()->mapToGlobal(
-      QPoint(table_->horizontalHeader()->sectionViewportPosition(5),
-             table_->horizontalHeader()->height()));
-  dialog->move(qBound(bounds.left() + 4, progressOrigin.x(),
-                      bounds.right() - dialog->width() - 4),
-               qBound(bounds.top() + 4, progressOrigin.y() + 12,
-                      bounds.bottom() - dialog->height() - 4));
-  dialog->show();
-  QTimer::singleShot(50, dialog, [this, guard] {
-    if (guard && folderProgressPopup_ == guard) refreshFolderProgressPopup();
+  connect(table_->verticalScrollBar(), &QScrollBar::valueChanged, dialog,
+          [this, guard] {
+    if (guard && folderProgressPopup_ == guard) updateFolderProgressPopupPosition();
   });
+  updateFolderProgressPopupPosition();
+  dialog->show();
+  auto* loadTimer = new QTimer(dialog);
+  loadTimer->setInterval(5);
+  connect(loadTimer, &QTimer::timeout, dialog, [this, guard, loadTimer] {
+    if (!guard || folderProgressPopup_ != guard) {
+      loadTimer->stop();
+      return;
+    }
+    if (!loadNextFolderProgressRows()) loadTimer->stop();
+  });
+  QTimer::singleShot(50, dialog, [this, guard, loadTimer] {
+    if (guard && folderProgressPopup_ == guard) loadTimer->start();
+  });
+}
+
+void FileWorkspace::updateFolderProgressPopupPosition() {
+  if (!folderProgressPopup_ || folderProgressDisplayIndex_ < 0 ||
+      folderProgressDisplayIndex_ >= displayRows_.size() || !window())
+    return;
+  QDialog* dialog = folderProgressPopup_.data();
+  const QRect windowBounds(window()->mapToGlobal(QPoint(0, 0)), window()->size());
+  dialog->resize(qMax(0, qMin(340, windowBounds.width() - 16)),
+                 qMax(0, qMin(dialog->height(), windowBounds.height() - 16)));
+
+  const QRect viewportBounds(table_->viewport()->mapToGlobal(QPoint(0, 0)),
+                             table_->viewport()->size());
+  const int row = folderProgressDisplayIndex_ - currentPage_ * pageSize_;
+  QRect anchor = table_->visualRect(table_->model()->index(row, 5));
+  if (anchor.isEmpty()) anchor = viewportBounds;
+  else anchor.translate(viewportBounds.topLeft());
+
+  const int margin = 8;
+  const int columnLeft = viewportBounds.left() +
+      table_->horizontalHeader()->sectionViewportPosition(5);
+  const int availableWidth = windowBounds.right() - margin - columnLeft;
+  if (availableWidth > 0)
+    dialog->resize(qMin(dialog->width(), availableWidth), dialog->height());
+  const int x = qBound(windowBounds.left() + margin, columnLeft,
+      windowBounds.right() - margin - dialog->width());
+
+  int y = anchor.center().y() - dialog->height() / 2;
+  y = qBound(viewportBounds.top() + 4, y,
+             qMax(viewportBounds.top() + 4,
+                  viewportBounds.bottom() - 4 - dialog->height()));
+  y = qBound(windowBounds.top() + margin, y,
+             windowBounds.bottom() - margin - dialog->height());
+  dialog->move(x, y);
 }
 
 void FileWorkspace::updateFolderProgressRow(int fileIndex, bool updateMetadata) {
@@ -331,50 +377,87 @@ void FileWorkspace::updateFolderProgressRow(int fileIndex, bool updateMetadata) 
   }
 }
 
-void FileWorkspace::refreshFolderProgressPopup() {
+bool FileWorkspace::loadNextFolderProgressRows() {
   if (!folderProgressTable_ || folderProgressDisplayIndex_ < 0 ||
       folderProgressDisplayIndex_ >= displayRows_.size())
-    return;
-  QList<int> active;
-  QList<int> pending;
-  for (int fileIndex : displayRows_.at(folderProgressDisplayIndex_).fileIndices) {
-    const auto state = fileStates_.value(fileIndex, qMakePair(0, QString()));
-    if (state.second == "处理中" || (state.first > 0 && state.first < 100))
-      active.append(fileIndex);
-    else if (state.second.isEmpty() || state.second == "待处理")
-      pending.append(fileIndex);
-  }
-  QList<int> desired = active;
-  for (int fileIndex : pending) {
-    if (desired.size() >= 11) break;
-    desired.append(fileIndex);
-  }
-  if (desired.size() > 11) desired.resize(11);
-  const bool rebuilt = desired != folderProgressFileIndices_;
-  if (rebuilt) {
-    folderProgressFileIndices_ = desired;
+    return false;
+  if (!folderProgressLoading_) {
+    folderProgressLoadIndices_ = displayRows_.at(folderProgressDisplayIndex_).fileIndices;
+    auto progressRank = [this](int fileIndex) {
+      const auto state = fileStates_.value(fileIndex, qMakePair(0, QString()));
+      if (state.second == "处理中" || (state.first > 0 && state.first < 100)) return 0;
+      if (state.second.isEmpty() || state.second == "待处理" || state.second == "已停止") return 1;
+      return 2;
+    };
+    std::stable_sort(folderProgressLoadIndices_.begin(), folderProgressLoadIndices_.end(),
+        [&progressRank](int left, int right) {
+      return progressRank(left) < progressRank(right);
+    });
+    folderProgressLoadOffset_ = 0;
+    folderProgressLoading_ = true;
     folderProgressRows_.clear();
+    folderProgressFileIndices_.clear();
     folderProgressTable_->clearSpans();
-    folderProgressTable_->setRowCount(desired.size());
-    for (int row = 0; row < desired.size(); ++row) {
-      folderProgressRows_.insert(desired.at(row), row);
-      folderProgressTable_->setItem(row, 0, new QTableWidgetItem());
-      folderProgressTable_->setItem(row, 1, new QTableWidgetItem());
-      folderProgressTable_->setItem(row, 2, new QTableWidgetItem());
-      auto* progressBar = new QProgressBar(folderProgressTable_);
-      progressBar->setRange(0, 100);
-      progressBar->setTextVisible(true);
-      progressBar->setFixedHeight(18);
-      folderProgressTable_->setCellWidget(row, 2, progressBar);
-    }
-    if (desired.isEmpty()) {
+    folderProgressTable_->setRowCount(0);
+    folderProgressTable_->verticalScrollBar()->setValue(0);
+  }
+
+  const int end = qMin(folderProgressLoadOffset_ + 40,
+      folderProgressLoadIndices_.size());
+  if (end <= folderProgressLoadOffset_) {
+    if (folderProgressLoadIndices_.isEmpty()) {
       folderProgressTable_->setRowCount(1);
       folderProgressTable_->setItem(0, 0, new QTableWidgetItem("暂无待处理文件"));
       folderProgressTable_->setSpan(0, 0, 1, 3);
     }
+    folderProgressLoading_ = false;
+    folderProgressLoadIndices_.clear();
+    folderProgressLoadOffset_ = 0;
+    return false;
   }
-  for (auto it = folderProgressRows_.constBegin(); it != folderProgressRows_.constEnd(); ++it)
-    updateFolderProgressRow(it.key(), rebuilt);
+  folderProgressTable_->setRowCount(end);
+  for (int row = folderProgressLoadOffset_; row < end; ++row) {
+    const int fileIndex = folderProgressLoadIndices_.at(row);
+    folderProgressRows_.insert(fileIndex, row);
+    folderProgressFileIndices_.append(fileIndex);
+    folderProgressTable_->setItem(row, 0, new QTableWidgetItem());
+    folderProgressTable_->setItem(row, 1, new QTableWidgetItem());
+    folderProgressTable_->setItem(row, 2, new QTableWidgetItem());
+    auto* progressBar = new QProgressBar(folderProgressTable_);
+    progressBar->setRange(0, 100);
+    progressBar->setTextVisible(true);
+    progressBar->setFixedHeight(18);
+    folderProgressTable_->setCellWidget(row, 2, progressBar);
+    updateFolderProgressRow(fileIndex, true);
+  }
+  folderProgressLoadOffset_ = end;
+  if (end < folderProgressLoadIndices_.size()) return true;
+
+  folderProgressLoading_ = false;
+  folderProgressLoadIndices_.clear();
+  folderProgressLoadOffset_ = 0;
+  if (folderProgressFileIndices_.isEmpty()) {
+    folderProgressTable_->setRowCount(1);
+    folderProgressTable_->setItem(0, 0, new QTableWidgetItem("暂无待处理文件"));
+    folderProgressTable_->setSpan(0, 0, 1, 3);
+  }
+  return false;
+}
+
+void FileWorkspace::refreshFolderProgressPopup() {
+  if (folderProgressLoading_ || !folderProgressTable_ ||
+      folderProgressDisplayIndex_ < 0 || folderProgressDisplayIndex_ >= displayRows_.size())
+    return;
+  const QList<int> expected = displayRows_.at(folderProgressDisplayIndex_).fileIndices;
+  QSet<int> expectedSet(expected.begin(), expected.end());
+  bool matches = folderProgressFileIndices_.size() == expected.size();
+  for (int fileIndex : folderProgressFileIndices_) {
+    if (!expectedSet.contains(fileIndex)) {
+      matches = false;
+      break;
+    }
+  }
+  if (!matches) loadNextFolderProgressRows();
 }
 
 void FileWorkspace::onFileDoubleClicked(const QModelIndex& index) {
