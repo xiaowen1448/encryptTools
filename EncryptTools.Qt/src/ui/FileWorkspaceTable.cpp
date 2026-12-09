@@ -798,19 +798,21 @@ void FileWorkspace::updateOverallProgress(int completed, int total, int complete
                                           qint64 remainingMilliseconds) {
   taskElapsedMs_ = elapsedMilliseconds;
   const bool useBytes = totalBytes > 0;
-  const qint64 progressTotal = useBytes ? totalBytes : total;
-  const qint64 progressDone = useBytes
-      ? qBound<qint64>(0, completedBytes, totalBytes)
-      : qBound(0, completed, total);
   const int filePercent = total > 0 ? qBound(0, completed * 100 / total, 100) : 0;
-  const int dataPercent = progressTotal > 0
-      ? static_cast<int>(static_cast<double>(progressDone) * 100.0 / progressTotal)
-      : filePercent;
+  const int filePermille = total > 0 ? qBound(0, completed * 1000 / total, 1000) : 0;
   const int combinedPercent = useBytes
       ? EncryptTools::combinedProgressPercent(completedDataFiles, total,
           completedBytes, totalBytes)
       : filePercent;
-  totalProgress_->setValue(combinedPercent);
+  if (taskKind_ == TaskKind::HeaderUpdate) {
+    totalProgress_->setRange(0, 1000);
+    totalProgress_->setValue(filePermille);
+    totalProgress_->setTextVisible(false);
+  } else {
+    totalProgress_->setRange(0, 100);
+    totalProgress_->setValue(combinedPercent);
+    totalProgress_->setTextVisible(true);
+  }
   QString estimate = "--:--";
   const bool allFilesCompleted = total > 0 && completed >= total;
   const bool allBytesCompleted = !useBytes || completedBytes >= totalBytes;
@@ -830,8 +832,8 @@ void FileWorkspace::updateOverallProgress(int completed, int total, int complete
         .arg(displayCompleted).arg(total).arg(filePercentText)
         .arg(combinedPercent).arg(estimate));
   } else {
-    totalProgressLabel_->setText(QString("文件 %1/%2（%3%） · 数据 %4% · 综合 %5% · 剩余 %6")
-        .arg(displayCompleted).arg(total).arg(filePercent).arg(dataPercent)
-        .arg(combinedPercent).arg(estimate));
+    const QString filePercentText = QString::number(filePermille / 10.0, 'f', 1);
+    totalProgressLabel_->setText(QString("文件 %1/%2（%3%）· 剩余 %4")
+        .arg(displayCompleted).arg(total).arg(filePercentText).arg(estimate));
   }
 }

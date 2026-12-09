@@ -44,7 +44,9 @@ public:
   static bool updateHeaderInfo(const QString& path,
                                const QHash<QByteArray, QString>& passwordFilesByHash,
                                QString* error = nullptr,
-                               std::function<void(int)> progress = {});
+                               std::function<void(int)> progress = {},
+                               std::function<bool()> cancel = {},
+                               const QString& temporaryPath = {});
   static ResumeSnapshot prepareResume(const QString& inputPath, const QString& outputPath,
                                       bool encrypt);
 

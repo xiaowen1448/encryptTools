@@ -673,9 +673,9 @@ static void applyIconOverlayImpl(QImage& target, Options& options, const QString
     const QImage& icon = icons.at(random.next(icons.size()));
     if (options.iconRandomize) {
       double angle = random.nextDouble() * 360.0;
-      double offsetX = (random.nextDouble() - 0.5) * block * 0.6;
-      double offsetY = (random.nextDouble() - 0.5) * block * 0.6;
-      double scale = 0.8 + random.nextDouble() * 0.6;
+      double offsetX = (random.nextDouble() - 0.5) * block * 0.24;
+      double offsetY = (random.nextDouble() - 0.5) * block * 0.24;
+      double scale = 1.35 + random.nextDouble() * 0.7;
       int dw = std::max(1, static_cast<int>(bw * scale));
       int dh = std::max(1, static_cast<int>(bh * scale));
       QImage transformed = transformIcon(icon, dw, dh, angle);

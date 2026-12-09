@@ -6,7 +6,10 @@ void FileWorkspace::pauseTask() {
 }
 
 void FileWorkspace::startTask() {
-  if (resumeAvailable_) runTask(lastEncrypt_, true, lastAllowEncrypted_);
+  if (resumeAvailable_ && taskKind_ == TaskKind::HeaderUpdate)
+    runHeaderUpdateTask(true);
+  else if (resumeAvailable_)
+    runTask(lastEncrypt_, true, lastAllowEncrypted_);
   else startEncrypt();
 }
 
@@ -17,6 +20,7 @@ void FileWorkspace::clearList() {
   displayRows_.clear();
   table_->setRowCount(0);
   resumeAvailable_ = false;
+  taskKind_ = TaskKind::FileCrypto;
   taskFiles_.clear();
   taskFileSizes_.clear();
   taskCompleted_ = 0;
@@ -75,10 +79,39 @@ void FileWorkspace::startDecrypt() { runTask(false); }
 
 void FileWorkspace::updateHeaderInfos() {
   if (busy_) return;
+  if (resumeAvailable_ || !taskFiles_.isEmpty()) {
+    appendLog("警告：请先完成或清空当前文件任务，再更新头信息。");
+    return;
+  }
+  runHeaderUpdateTask(false);
+}
+
+void FileWorkspace::runHeaderUpdateTask(bool resume) {
   const QStringList files = rowPaths_;
   if (files.isEmpty()) {
     appendLog("警告：请先粘贴路径和文件，或将文件拖入工作区。");
     return;
+  }
+
+  int startIndex = 0;
+  int completedBefore = 0;
+  qint64 elapsedBefore = 0;
+  if (resume) {
+    if (taskFiles_.isEmpty()) return;
+    auto isTerminalStatus = [](const QString& status) {
+      return status == "已更新" || status == "已跳过" || status == "更新失败";
+    };
+    while (startIndex < taskFiles_.size() &&
+           isTerminalStatus(fileStates_.value(startIndex).second))
+      ++startIndex;
+    startIndex = qBound(0, startIndex, taskFiles_.size());
+    completedBefore = startIndex;
+    taskCompleted_ = startIndex;
+    elapsedBefore = taskElapsedMs_;
+    for (int index = startIndex; index < taskFiles_.size(); ++index) {
+      if (fileStates_.value(index).second == "已停止")
+        fileStates_[index] = qMakePair(fileStates_.value(index).first, QString("待处理"));
+    }
   }
 
   QHash<QByteArray, QString> passwordFilesByHash = passwordIndex_;
@@ -91,6 +124,19 @@ void FileWorkspace::updateHeaderInfos() {
     return;
   }
   taskKind_ = TaskKind::HeaderUpdate;
+  if (!resume) {
+    taskFiles_ = files;
+    taskFileSizes_.resize(files.size());
+    fileStates_.clear();
+    fileActiveOutputs_.clear();
+    for (int index = 0; index < files.size(); ++index) {
+      taskFileSizes_[index] = QFileInfo(files.at(index)).size();
+      fileStates_.insert(index, qMakePair(0, QString("待处理")));
+    }
+    taskCompleted_ = 0;
+    taskElapsedMs_ = 0;
+    rebuildTable();
+  }
   resumeAvailable_ = false;
   cancelRequested_.store(false);
   setBusy(true);
@@ -98,46 +144,78 @@ void FileWorkspace::updateHeaderInfos() {
   taskStateLabel_->show();
   totalProgress_->show();
   totalProgressLabel_->show();
+  emit overallProgressChanged(completedBefore, taskFiles_.size(), completedBefore,
+      0, 0, elapsedBefore, -1);
+  saveTaskProgress(AppPaths::taskProgressPath());
   appendLog("开始更新加密文件头信息：仅处理密码文件匹配的旧版加密文件。");
 
-  QThreadPool::globalInstance()->start([this, files, passwordFilesByHash] {
+  const QStringList taskFiles = taskFiles_;
+  const auto statesSnapshot = fileStates_;
+  QThreadPool::globalInstance()->start([this, taskFiles, startIndex, completedBefore,
+                                        elapsedBefore, passwordFilesByHash, statesSnapshot] {
     int updated = 0;
     int skipped = 0;
     int failed = 0;
+    int completed = completedBefore;
     QElapsedTimer timer;
     timer.start();
-    for (int index = 0; index < files.size(); ++index) {
+    for (int index = startIndex; index < taskFiles.size(); ++index) {
       if (cancelRequested_.load()) break;
-      const QString& file = files.at(index);
+      const QString& file = taskFiles.at(index);
+      const QString status = statesSnapshot.value(index).second;
+      if (status == "已更新" || status == "已跳过" || status == "更新失败") continue;
+      const QString tempPath = file + ".header-updating.tmp";
+      emit fileActiveOutputChanged(index, tempPath);
       if (!EncryptTools::CryptoService::isWxEncryptedFile(file)) {
         ++skipped;
+        emit fileProgressChanged(index, 100);
+        emit fileStatusChanged(index, "已跳过");
+        emit fileActiveOutputChanged(index, QString());
       } else if (!EncryptTools::CryptoService::needsHeaderUpdate(file)) {
         ++skipped;
+        emit fileProgressChanged(index, 100);
+        emit fileStatusChanged(index, "已跳过");
+        emit fileActiveOutputChanged(index, QString());
       } else {
         QString error;
         emit fileStatusChanged(index, "正在更新");
         const bool updateSucceeded = EncryptTools::CryptoService::updateHeaderInfo(
             file, passwordFilesByHash, &error, [this, index](int percent) {
           emit fileProgressChanged(index, percent);
-        });
+        }, [this] { return cancelRequested_.load(); }, tempPath);
+        if (cancelRequested_.load()) {
+          emit fileStatusChanged(index, "已停止");
+          emit logMessage(QString("已暂停：%1").arg(file));
+          break;
+        }
         if (updateSucceeded) {
           ++updated;
           emit fileProgressChanged(index, 100);
           emit fileStatusChanged(index, "已更新");
+          emit fileActiveOutputChanged(index, QString());
           emit logMessage(QString("已更新加密文件信息: %1").arg(file));
         } else {
           if (error.contains("不匹配") || error.contains("没有可匹配")) ++skipped;
           else ++failed;
+          emit fileProgressChanged(index, 100);
           emit fileStatusChanged(index, error.contains("不匹配") || error.contains("没有可匹")
               ? "已跳过" : "更新失败");
+          emit fileActiveOutputChanged(index, QString());
+          QFile::remove(tempPath);
           emit logMessage(QString("跳过: %1 (%2)").arg(file, error));
         }
       }
-      emit overallProgressChanged(index + 1, files.size(), index + 1, 0, 0,
-          timer.elapsed(), -1);
+      ++completed;
+      emit taskPositionChanged(completed);
+      const qint64 remainingMilliseconds = completed > 0 && completed < taskFiles.size()
+          ? timer.elapsed() * (taskFiles.size() - completed) / completed
+          : (completed >= taskFiles.size() ? 0 : -1);
+      emit overallProgressChanged(completed, taskFiles.size(), completed, 0, 0,
+          elapsedBefore + timer.elapsed(), remainingMilliseconds);
     }
-    emit logMessage(QString("头信息更新完成：更新 %1，跳过 %2，失败 %3。")
-                        .arg(updated).arg(skipped).arg(failed));
+    if (!cancelRequested_.load())
+      emit logMessage(QString("头信息更新完成：更新 %1，跳过 %2，失败 %3。")
+                          .arg(updated).arg(skipped).arg(failed));
     emit taskFinished();
   });
 }
@@ -145,7 +223,8 @@ void FileWorkspace::updateHeaderInfos() {
 void FileWorkspace::cancel() {
   if (resumeAvailable_) {
     resumeAvailable_ = false;
-    runTask(lastEncrypt_, true, lastAllowEncrypted_);
+    if (taskKind_ == TaskKind::HeaderUpdate) runHeaderUpdateTask(true);
+    else runTask(lastEncrypt_, true, lastAllowEncrypted_);
     if (!busy_) resumeAvailable_ = true;
     return;
   }
@@ -161,7 +240,8 @@ void FileWorkspace::requestStop() {
 void FileWorkspace::setBusy(bool busy) {
   busy_ = busy;
   if (taskAutosaveTimer_) {
-    if (busy && taskKind_ == TaskKind::FileCrypto) taskAutosaveTimer_->start();
+    if (busy && (taskKind_ == TaskKind::FileCrypto || taskKind_ == TaskKind::HeaderUpdate))
+      taskAutosaveTimer_->start();
     else taskAutosaveTimer_->stop();
   }
   if (!busy) taskStateLabel_->hide();

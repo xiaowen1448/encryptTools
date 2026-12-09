@@ -9,14 +9,18 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QDir>
 #include <QMimeDatabase>
 #include <QCryptographicHash>
-#include <QSaveFile>
 #include <QString>
 
 #include <memory>
 #include <algorithm>
 #include <stdexcept>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 namespace EncryptTools {
 namespace {
@@ -989,7 +993,9 @@ bool CryptoService::needsHeaderUpdate(const QString& path) {
 
 bool CryptoService::updateHeaderInfo(const QString& path,
                                      const QHash<QByteArray, QString>& passwordFilesByHash,
-                                     QString* error, std::function<void(int)> progress) {
+                                     QString* error, std::function<void(int)> progress,
+                                     std::function<bool()> cancel,
+                                     const QString& temporaryPath) {
   auto reportProgress = [&progress](int percent) {
     if (progress) progress(qBound(0, percent, 100));
   };
@@ -1107,8 +1113,14 @@ bool CryptoService::updateHeaderInfo(const QString& path,
           passwordBytes, header.salt, header.iterations, header.keySizeBits / 8 + 32);
       const QByteArray key = material.left(header.keySizeBits / 8);
       const QByteArray macKey = material.mid(header.keySizeBits / 8);
-      if (header.cryptoVersion >= 3 && !verifyCbcHmac(input, header, macKey))
-        fail("CBC 文件完整性校验失败。");
+      if (header.cryptoVersion >= 3) {
+        if (header.version >= HeaderVersion) {
+          if (!verifyHeaderMetadata(header, macKey))
+            fail("CBC 文件头认证失败。");
+        } else if (!verifyCbcHmac(input, header, macKey)) {
+          fail("CBC 文件完整性校验失败。");
+        }
+      }
       qint64 plaintextLength = 0;
       if (!cbcPlaintextLength(input, header, key, &plaintextLength))
         fail("CBC 明文长度校验失败。");
@@ -1125,24 +1137,53 @@ bool CryptoService::updateHeaderInfo(const QString& path,
     return setError(QString("密码文件验证失败：%1").arg(QString::fromUtf8(exception.what())));
   }
 
-  QSaveFile output(path);
-  if (!output.open(QIODevice::WriteOnly)) return setError("无法创建头信息更新临时文件。");
-  if (output.write(updatedHeaderBuffer) != updatedHeaderBuffer.size()) {
-    output.cancelWriting();
-    return setError("写入新文件头失败。");
+  const QString tempPath = temporaryPath.isEmpty()
+      ? path + ".header-updating.tmp" : temporaryPath;
+  QFile output(tempPath);
+  qint64 copied = 0;
+  bool resumeValid = false;
+  if (QFileInfo::exists(tempPath) && output.open(QIODevice::ReadWrite)) {
+    if (output.size() >= updatedHeaderBuffer.size()) {
+      const QByteArray existingHeader = output.read(updatedHeaderBuffer.size());
+      output.seek(0);
+      if (existingHeader == updatedHeaderBuffer) {
+        copied = output.size() - updatedHeaderBuffer.size();
+        const qint64 payloadSize = input.size() - header.raw.size();
+        if (copied <= payloadSize) resumeValid = true;
+      }
+    }
+    if (!resumeValid) {
+      output.close();
+      if (!QFile::remove(tempPath)) return setError("无法重置头信息更新临时文件。");
+    }
+  }
+  if (!resumeValid) {
+    if (!output.open(QIODevice::WriteOnly)) return setError("无法创建头信息更新临时文件。");
+    if (output.write(updatedHeaderBuffer) != updatedHeaderBuffer.size())
+      return setError("写入新文件头失败。");
+  } else {
+    output.seek(output.size());
   }
   input.seek(header.raw.size());
   const qint64 payloadSize = input.size() - header.raw.size();
-  qint64 copied = 0;
-  QByteArray buffer(1024 * 1024, '\0');
+  if (resumeValid) input.seek(header.raw.size() + copied);
+  reportProgress(payloadSize > 0 ? 15 + static_cast<int>(copied * 80 / payloadSize) : 95);
+  QByteArray buffer(CryptoService::BufferSize, '\0');
   while (!input.atEnd()) {
+    if (cancel && cancel()) {
+      output.flush();
+      output.close();
+      input.close();
+      if (error) *error = "任务已暂停。";
+      return false;
+    }
     const qint64 count = input.read(buffer.data(), buffer.size());
     if (count < 0) {
-      output.cancelWriting();
+      QFile::remove(tempPath);
       return setError("读取原加密文件失败。");
     }
     if (count > 0 && output.write(buffer.constData(), count) != count) {
-      output.cancelWriting();
+      QFile::remove(tempPath);
       return setError("复制原加密数据失败。");
     }
     if (count > 0) {
@@ -1151,7 +1192,17 @@ bool CryptoService::updateHeaderInfo(const QString& path,
     }
   }
   input.close();
-  if (!output.commit()) return setError("替换加密文件失败。");
+  output.flush();
+  output.close();
+  bool replaced = false;
+#ifdef Q_OS_WIN
+  replaced = ReplaceFileW(reinterpret_cast<const wchar_t*>(path.utf16()),
+      reinterpret_cast<const wchar_t*>(QDir::toNativeSeparators(tempPath).utf16()),
+      nullptr, REPLACEFILE_IGNORE_MERGE_ERRORS, nullptr, nullptr) != 0;
+#else
+  if (QFile::remove(path)) replaced = QFile::rename(tempPath, path);
+#endif
+  if (!replaced) return setError("替换加密文件失败。");
   QFile::setPermissions(path, permissions);
   reportProgress(100);
   return true;

@@ -589,18 +589,40 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   connect(this, &FileWorkspace::taskFinished, this, [this] {
     if (taskKind_ == TaskKind::HeaderUpdate) {
       setBusy(false);
-      taskStateLabel_->setText(cancelRequested_.load() ? "头信息更新已停止" : "头信息更新完成");
-      taskStateLabel_->hide();
-      totalProgress_->hide();
-      totalProgressLabel_->hide();
+      updateFileCounts();
+      fileCountLabel_->hide();
+      const bool paused = cancelRequested_.load() && taskCompleted_ < taskFiles_.size();
+      if (paused) {
+        resumeAvailable_ = true;
+        saveTaskProgress(AppPaths::taskProgressPath());
+        cancelButton_->setIcon(QIcon(":/icons/ico/controls/continue.ico"));
+        cancelButton_->setToolTip("继续");
+        cancelButton_->setEnabled(true);
+        cancelButton_->show();
+        progressPanel_->show();
+        taskStateLabel_->setText("已暂停");
+        taskStateLabel_->show();
+        completionLabel_->hide();
+        return;
+      }
+      bool hasFailure = false;
+      for (const auto& state : fileStates_) {
+        if (state.second == "更新失败") {
+          hasFailure = true;
+          break;
+        }
+      }
+      resumeAvailable_ = false;
+      cancelButton_->hide();
       progressPanel_->show();
       completionLabel_->show();
-      completionLabel_->setText(cancelRequested_.load() ? "头信息更新已停止" : "头信息更新完成");
-      completionLabel_->setStyleSheet(cancelRequested_.load()
-          ? "color:#d97706;font-weight:600;padding:6px 4px;"
+      completionLabel_->setText(hasFailure ? "头信息更新失败" : "头信息更新完成");
+      completionLabel_->setStyleSheet(hasFailure
+          ? "color:#dc2626;font-weight:600;padding:6px 4px;"
           : "color:#16a34a;font-weight:600;padding:6px 4px;");
+      QFile::remove(AppPaths::taskProgressPath());
+      refreshWorkspaceAfterTask();
       taskKind_ = TaskKind::FileCrypto;
-      if (!cancelRequested_.load()) refreshWorkspaceAfterTask();
       return;
     }
     setBusy(false);
@@ -627,6 +649,7 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
     if (!cancelRequested_.load()) QFile::remove(AppPaths::taskProgressPath());
     if (cancelRequested_.load() && !taskFiles_.isEmpty() && taskCompleted_ < taskFiles_.size()) {
       resumeAvailable_ = true;
+      saveTaskProgress(AppPaths::taskProgressPath());
       cancelButton_->setIcon(QIcon(":/icons/ico/controls/continue.ico"));
       cancelButton_->setToolTip("继续");
       cancelButton_->setEnabled(true);

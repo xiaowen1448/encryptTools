@@ -84,6 +84,30 @@ void testAlgorithm(EncryptTools::CryptoService& crypto, const QTemporaryDir& dir
   require(EncryptTools::CryptoService::updateHeaderInfo(encrypted, passwordFiles, &error),
           "updating an already migrated file should be harmless");
 
+  const QString paused = directory.filePath(name + "-header-paused.enc2");
+  const QString pausedTemp = paused + ".header-updating.tmp";
+  crypto.encryptFile(source, paused, algorithm, "header-password", 100000, 256,
+                     {hash}, {}, {}, {}, {"header.pwd"}, false, 7);
+  int pausedProgress = 0;
+  const bool pausedResult = EncryptTools::CryptoService::updateHeaderInfo(
+      paused, passwordFiles, &error,
+      [&](int percent) { pausedProgress = percent; },
+      [&] { return pausedProgress >= 30; }, pausedTemp);
+  require(!pausedResult, "header update should stop when cancellation is requested");
+  require(EncryptTools::CryptoService::headerVersion(paused) == 7,
+          "paused header update must leave the source header unchanged");
+  require(QFileInfo::exists(pausedTemp) && QFileInfo(pausedTemp).size() > 0,
+          "paused header update should keep a partial temporary file");
+  require(EncryptTools::CryptoService::updateHeaderInfo(
+              paused, passwordFiles, &error, {}, {}, pausedTemp),
+          "header update should resume from its partial temporary file");
+  require(!QFileInfo::exists(pausedTemp),
+          "successful header update should remove its temporary file");
+  const QString pausedOutput = directory.filePath(name + "-header-paused.out");
+  crypto.decryptFile(paused, pausedOutput, "header-password", {hash});
+  require(readFile(pausedOutput) == plaintext,
+          "resumed header update must preserve the encrypted payload");
+
   const QString mismatched = directory.filePath(name + "-mismatched.enc2");
   const QString otherPasswordPath = directory.filePath("other.pwd");
   PasswordFile::save("other-password", otherPasswordPath);

@@ -46,6 +46,32 @@ int main(int argc, char** argv) {
     icon.fill(QColor(240, 30, 80, 180));
     const QString iconPath = generatedDirectory.filePath("icon.png");
     if (!icon.save(iconPath)) throw std::runtime_error("cannot save test icon");
+
+    QImage densitySource(64, 64, QImage::Format_ARGB32);
+    densitySource.fill(Qt::white);
+    QImage densityIcon(8, 8, QImage::Format_ARGB32);
+    densityIcon.fill(QColor(240, 30, 80, 255));
+    const QString densityIconPath = generatedDirectory.filePath("density-icon.png");
+    if (!densityIcon.save(densityIconPath))
+      throw std::runtime_error("cannot save density test icon");
+    ImageEffects::Options densityOptions;
+    densityOptions.iconOverlayEnabled = true;
+    densityOptions.iconRandomize = true;
+    densityOptions.overlayOpacityPercent = 100;
+    densityOptions.iconOverlayBlockSizeHint = 8;
+    QImage densityEncrypted = densitySource;
+    ImageEffects::applyIconOverlay(densityEncrypted, densityOptions, {densityIconPath}, "");
+    int densityCoveredPixels = 0;
+    for (int y = 0; y < densityEncrypted.height(); ++y) {
+      for (int x = 0; x < densityEncrypted.width(); ++x) {
+        const QColor color = densityEncrypted.pixelColor(x, y);
+        if (color.red() > 200 && color.green() < 60 && color.blue() < 100)
+          ++densityCoveredPixels;
+      }
+    }
+    if (densityCoveredPixels * 100 < densityEncrypted.width() * densityEncrypted.height() * 80)
+      throw std::runtime_error("randomized icon overlay coverage is too sparse");
+
     auto options = ImageEffects::Options::fromJson(ImageEffects::Options().toJson());
     options.salt = "image-overlay-test-salt";
     options.pixelationEnabled = true;

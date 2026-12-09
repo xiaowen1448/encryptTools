@@ -120,9 +120,9 @@ public:
     updateWidgetSize();
   }
 
-  void resetView() {
+  void resetView(qreal resetScale = -1.0) {
     if (image_.isNull()) return;
-    scale_ = fitScale();
+    scale_ = resetScale > 0.0 ? resetScale : fitScale();
     baseScale_ = scale_;
     initialScale_ = scale_;
     fitToView_ = false;
@@ -133,6 +133,7 @@ public:
 
   qreal initialScale() const { return initialScale_ > 0 ? initialScale_ : fitScale(); }
   bool hasImage() const { return !image_.isNull(); }
+  qreal viewFitScale() const { return fitScale(); }
 
   void setResetViewHandler(std::function<void()> handler) {
     resetViewHandler_ = std::move(handler);
@@ -1824,6 +1825,12 @@ void ImageWorkspace::resetImageViews(int index) {
   if (index < 0 || index >= images_.size()) return;
   ZoomableImageView* left = images_[index].left;
   ZoomableImageView* right = images_[index].right;
+  if (left && right && left->hasImage() && right->hasImage()) {
+    const qreal sharedScale = qMin(left->viewFitScale(), right->viewFitScale());
+    left->resetView(sharedScale);
+    right->resetView(sharedScale);
+    return;
+  }
   if (left) left->resetView();
   if (right) right->resetView();
 }

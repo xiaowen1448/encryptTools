@@ -79,6 +79,7 @@ private slots:
   void startEncrypt();
   void startDecrypt();
   void updateHeaderInfos();
+  void runHeaderUpdateTask(bool resume = false);
   void cancel();
   void updateFileProgress(int index, int value);
   void updateFileStatus(int index, const QString& status);

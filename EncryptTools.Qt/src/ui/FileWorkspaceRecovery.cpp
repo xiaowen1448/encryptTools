@@ -11,6 +11,7 @@ bool FileWorkspace::saveTaskProgress(const QString& filePath) const {
   root["version"] = 1;
   root["savedAt"] = QDateTime::currentDateTime().toString(Qt::ISODate);
   root["taskStarted"] = !taskFiles_.isEmpty();
+  root["taskKind"] = taskKind_ == TaskKind::HeaderUpdate ? "headerUpdate" : "fileCrypto";
   root["resumeAvailable"] = resumeAvailable_;
   root["mode"] = lastEncrypt_ ? "encrypt" : "decrypt";
   root["allowEncrypted"] = lastAllowEncrypted_;
@@ -184,6 +185,8 @@ bool FileWorkspace::loadTaskProgress(const QString& filePath) {
   updatedHeaderFiles_ = updatedHeaderFiles;
   fileValidation_ = validations;
   const bool taskStarted = root.value("taskStarted").toBool(true);
+  taskKind_ = root.value("taskKind").toString("fileCrypto") == "headerUpdate"
+      ? TaskKind::HeaderUpdate : TaskKind::FileCrypto;
   taskFiles_ = taskStarted ? files : QStringList{};
   taskFileSizes_ = fileSizes;
   fileStates_ = states;
@@ -236,8 +239,17 @@ bool FileWorkspace::loadTaskProgress(const QString& filePath) {
         completedBytes += fileSize * progress / 100;
       }
     }
-    updateOverallProgress(taskCompleted_, taskFiles_.size(), completedDataFiles, completedBytes,
-        totalBytes, taskElapsedMs_, -1);
+    if (taskKind_ == TaskKind::HeaderUpdate) {
+      updateOverallProgress(taskCompleted_, taskFiles_.size(), taskCompleted_, 0, 0,
+          taskElapsedMs_, -1);
+    } else {
+      updateOverallProgress(taskCompleted_, taskFiles_.size(), completedDataFiles,
+          completedBytes, totalBytes, taskElapsedMs_, -1);
+    }
+    if (taskKind_ == TaskKind::HeaderUpdate && resumeAvailable_) {
+      taskStateLabel_->setText("已暂停");
+      taskStateLabel_->show();
+    }
   } else {
     progressPanel_->hide();
   }
