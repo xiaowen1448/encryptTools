@@ -24,6 +24,7 @@ add_executable(encryptTools WIN32 MACOSX_BUNDLE
   src/core/CryptoUtils.cpp
   src/core/CryptoService.cpp
   src/core/PasswordFile.cpp
+  src/core/PasswordImport.cpp
   src/core/PasswordService.cpp
   src/core/ImageEffects.cpp
   src/core/Logger.cpp
@@ -99,6 +100,11 @@ if(BUILD_TESTING)
   target_link_libraries(core_test PRIVATE Qt6::Core OpenSSL::Crypto)
   encrypttools_enable_warnings(core_test)
   add_test(NAME core_test COMMAND core_test)
+  add_executable(password_import_test tests/password_import_test.cpp src/core/AppPaths.cpp src/core/PasswordImport.cpp src/core/PasswordFile.cpp src/core/PasswordService.cpp src/core/CryptoUtils.cpp)
+  target_include_directories(password_import_test PRIVATE src ${LIBARCHIVE_INCLUDE_DIR})
+  target_link_libraries(password_import_test PRIVATE Qt6::Core OpenSSL::Crypto ${LIBARCHIVE_LIBRARY})
+  encrypttools_enable_warnings(password_import_test)
+  add_test(NAME password_import_test COMMAND password_import_test)
   add_executable(image_test tests/image_test.cpp src/core/ImageEffects.cpp src/core/CryptoUtils.cpp)
   target_include_directories(image_test PRIVATE src)
   target_link_libraries(image_test PRIVATE Qt6::Gui Qt6::Core OpenSSL::Crypto)

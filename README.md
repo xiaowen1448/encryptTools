@@ -257,7 +257,7 @@ cd encryptTools_linux-x64
 
 | 数据 | 保存位置 |
 | --- | --- |
-| 密码文件 | 程序目录下的 `pwd` |
+| 密码文件 | 优先程序目录下的 `pwd`；程序目录不可写时使用用户数据目录下的 `password` |
 | 导入图标 | 程序目录下的 `ico` |
 | 运行日志 | 程序目录下的 `log/encryptTools-yyyyMMdd.log` |
 | 内部日志 | 程序目录下的 `log/internal-yyyyMMdd.log` |
@@ -482,7 +482,7 @@ CBC 模式：
 
 - CMake 3.16+
 - C++20 编译器
-- Qt 6.2+
+- Qt 6.2+（包含 Qt SVG）
 - OpenSSL 3 开发包
 - libarchive 开发包
 
@@ -568,7 +568,7 @@ build-qt.cmd
 ### 11.2 Ubuntu / Linux
 
 ```bash
-sudo apt install build-essential cmake qt6-base-dev libssl-dev libarchive-dev
+sudo apt install build-essential cmake qt6-base-dev qt6-svg-dev libssl-dev libarchive-dev
 chmod +x build-qt.sh
 ./build-qt.sh
 ```

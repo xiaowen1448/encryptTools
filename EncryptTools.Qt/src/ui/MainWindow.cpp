@@ -45,7 +45,6 @@
 #include <QScreen>
 #include <QSet>
 #include <QSizeGrip>
-#include <QStyle>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QToolButton>
@@ -142,8 +141,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   minimizeButton->setObjectName("minimizeButton");
   minimizeButton->setFixedSize(14, 14);
 #else
-  minimizeButton->setIcon(style()->standardIcon(QStyle::SP_TitleBarMinButton));
-  minimizeButton->setIconSize(QSize(18, 18));
+  minimizeButton->setObjectName("minimizeButton");
+  minimizeButton->setIconSize(QSize(16, 16));
   minimizeButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
   minimizeButton->setFixedSize(46, 32);
 #endif
@@ -155,10 +154,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   maximizeButton->setObjectName("maximizeButton");
   maximizeButton->setFixedSize(14, 14);
 #else
-  maximizeButton->setIcon(style()->standardIcon(QStyle::SP_TitleBarMaxButton));
-  maximizeButton->setIconSize(QSize(18, 18));
+  maximizeButton->setIconSize(QSize(16, 16));
   maximizeButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
   maximizeButton->setObjectName("maximizeButton");
+  maximizeButton->setProperty("maximized", isMaximized());
   maximizeButton->setFixedSize(46, 32);
 #endif
   maximizeButton->setFocusPolicy(Qt::NoFocus);
@@ -169,8 +168,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   closeButton->setObjectName("closeButton");
   closeButton->setFixedSize(14, 14);
 #else
-  closeButton->setIcon(style()->standardIcon(QStyle::SP_TitleBarCloseButton));
-  closeButton->setIconSize(QSize(18, 18));
+  closeButton->setIconSize(QSize(16, 16));
   closeButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
   closeButton->setObjectName("closeButton");
   closeButton->setFixedSize(46, 32);
@@ -194,11 +192,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 #else
   titleBar_->setStyleSheet(
     "QFrame { background: #f8fafc; border-bottom: 1px solid #e2e8f0; }"
-    "QToolButton { border: 0; background: transparent; color: #475569; font-size: 15px; padding: 0; margin: 0; }"
+    "QToolButton { border: 0; background: transparent; padding: 0; margin: 0; }"
     "QToolButton:hover { background: #e2e8f0; }"
     "QToolButton:pressed { background: #cbd5e1; }"
-    "QToolButton#closeButton:hover { background: #dc2626; color: white; }"
-    "QToolButton#closeButton:pressed { background: #b91c1c; color: white; }");
+    "QToolButton#minimizeButton { qproperty-icon: url(:/icons/window/minimize.svg); }"
+    "QToolButton#maximizeButton[maximized=\"false\"] { qproperty-icon: url(:/icons/window/maximize.svg); }"
+    "QToolButton#maximizeButton[maximized=\"true\"] { qproperty-icon: url(:/icons/window/restore.svg); }"
+    "QToolButton#closeButton { qproperty-icon: url(:/icons/window/close.svg); }"
+    "QToolButton#closeButton:hover { background: #dc2626; qproperty-icon: url(:/icons/window/close-white.svg); }"
+    "QToolButton#closeButton:pressed { background: #b91c1c; qproperty-icon: url(:/icons/window/close-white.svg); }");
 #endif
 
   auto* titleLogo = new QLabel(titleBar_);
@@ -253,9 +255,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   navigation_->viewport()->setCursor(Qt::PointingHandCursor);
   navigation_->setStyleSheet(
     "QListWidget { background: #ffffff; border: none; padding: 6px 0 6px 2px; outline: 0; }"
-    "QListWidget::item { min-height: 34px; padding: 8px 4px; border-radius: 8px; color: #374151; }"
-    "QListWidget::item:hover { background: #f1f1f1; color: #111827; }"
-    "QListWidget::item:selected { background: #e5e5e5; color: #111827; font-weight: 600; }");
+    "QListWidget::item { min-height: 34px; padding: 8px 10px; border-radius: 6px; color: #475569; background: transparent; }"
+    "QListWidget::item:selected { background: transparent; color: #111827; font-weight: 600; }"
+    "QListWidget::item:hover { background: #f1f1f1; color: #111827; }");
   sidebarLayout->addWidget(navigation_, 1);
   auto addNavigationItem = [this](const QString& text, const QString& iconPath) {
     auto* item = new QListWidgetItem(QIcon(iconPath), text, navigation_);
@@ -570,8 +572,10 @@ void MainWindow::changeEvent(QEvent* event) {
 #endif
 #ifndef Q_OS_MACOS
     if (auto* button = findChild<QToolButton*>("maximizeButton")) {
-      button->setIcon(style()->standardIcon(isMaximized()
-          ? QStyle::SP_TitleBarNormalButton : QStyle::SP_TitleBarMaxButton));
+      button->setProperty("maximized", isMaximized());
+      button->style()->unpolish(button);
+      button->style()->polish(button);
+      button->update();
       button->setAccessibleName(isMaximized() ? "还原" : "最大化");
     }
 #endif

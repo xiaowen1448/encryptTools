@@ -15,9 +15,15 @@
 namespace PasswordService {
 QStringList listFiles() {
   AppPaths::ensureDirectories();
+  QStringList directories{AppPaths::passwordDirectory()};
+  const QString legacy = QDir(AppPaths::programDirectory()).filePath("pwd");
+  if (legacy != directories.first() && QDir(legacy).exists()) directories.append(legacy);
   QStringList files;
-  QDirIterator it(AppPaths::passwordDirectory(), QDir::Files, QDirIterator::Subdirectories);
-  while (it.hasNext()) files.append(it.next());
+  for (const QString& directory : directories) {
+    QDirIterator it(directory, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) files.append(it.next());
+  }
+  files.removeDuplicates();
   files.sort(Qt::CaseInsensitive);
   return files;
 }

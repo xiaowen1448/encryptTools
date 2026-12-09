@@ -16,7 +16,6 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QSaveFile>
-#include <QSet>
 #include <QVBoxLayout>
 #include <archive.h>
 #include <archive_entry.h>
@@ -24,80 +23,11 @@
 #include <stdexcept>
 
 #include "core/AppPaths.h"
+#include "core/PasswordImport.h"
 #include "core/PasswordService.h"
 #include "CreatePasswordDialog.h"
 #include "PasswordVisibility.h"
 #include "core/Logger.h"
-
-namespace {
-
-struct ImportCandidate {
-  QString name;
-  QByteArray data;
-  QString source;
-};
-
-struct ImportFailure {
-  QString source;
-  QString reason;
-};
-
-QString safeEntryName(const char* rawPath) {
-  QString path = QString::fromUtf8(rawPath);
-  path.replace('\\', '/');
-  const QString name = QFileInfo(path).fileName();
-  if (name.isEmpty() || name == "." || name == "..") return {};
-  return name;
-}
-
-bool readZipPasswords(const QString& path, QList<ImportCandidate>& candidates,
-                      QList<ImportFailure>& failures) {
-  archive* reader = archive_read_new();
-  archive_read_support_format_zip(reader);
-  archive_read_support_filter_all(reader);
-  if (archive_read_open_filename(reader, path.toUtf8().constData(), 10240) != ARCHIVE_OK) {
-    failures.append({path, QString::fromUtf8(archive_error_string(reader))});
-    archive_read_free(reader);
-    return false;
-  }
-
-  bool ok = true;
-  archive_entry* entry = nullptr;
-  int status = ARCHIVE_OK;
-  while ((status = archive_read_next_header(reader, &entry)) == ARCHIVE_OK) {
-    if (archive_entry_filetype(entry) != AE_IFREG) {
-      archive_read_data_skip(reader);
-      continue;
-    }
-    const char* rawPath = archive_entry_pathname_utf8(entry);
-    if (!rawPath) rawPath = archive_entry_pathname(entry);
-    const QString name = safeEntryName(rawPath);
-    if (name.isEmpty()) {
-      archive_read_data_skip(reader);
-      continue;
-    }
-    QByteArray data;
-    char buffer[8192];
-    la_ssize_t count = 0;
-    while ((count = archive_read_data(reader, buffer, sizeof(buffer))) > 0)
-      data.append(buffer, static_cast<int>(count));
-    if (count < 0) {
-      failures.append({path + "::" + name,
-                       QString::fromUtf8(archive_error_string(reader))});
-      ok = false;
-      break;
-    }
-    candidates.append({name, data, path + "::" + name});
-  }
-  if (status != ARCHIVE_EOF) {
-    failures.append({path, QString::fromUtf8(archive_error_string(reader))});
-    ok = false;
-  }
-  archive_read_free(reader);
-  return ok;
-}
-
-}
 
 PasswordManager::PasswordManager(QWidget* parent,
                                  std::function<void(const QString&)> logHandler)
@@ -223,66 +153,21 @@ void PasswordManager::importFiles() {
       "所有文件 (*);;密码文件 (*.pwd);;ZIP 压缩包 (*.zip)");
   if (files.isEmpty()) return;
 
-  QList<ImportCandidate> candidates;
-  QList<ImportFailure> failures;
-  for (const QString& source : files) {
-    if (QFileInfo(source).suffix().compare("zip", Qt::CaseInsensitive) == 0) {
-      const int before = candidates.size();
-      if (!readZipPasswords(source, candidates, failures)) {
-        while (candidates.size() > before) candidates.removeLast();
-      }
-      continue;
-    }
-    QFile file(source);
-    if (!file.open(QIODevice::ReadOnly)) {
-      failures.append({source, file.errorString()});
-      continue;
-    }
-    candidates.append({QFileInfo(source).fileName(), file.readAll(), source});
-  }
-
-  QList<ImportCandidate> valid;
-  for (const ImportCandidate& candidate : candidates) {
-    if (PasswordService::validate(candidate.data))
-      valid.append(candidate);
-    else
-      failures.append({candidate.source, "密码文件格式或内容校验失败"});
-  }
-
-  QSet<QString> usedNames;
-  int overwriteCount = 0;
-  for (ImportCandidate& candidate : valid) {
-    const QFileInfo info(candidate.name);
-    const QString base = info.completeBaseName();
-    const QString suffix = info.suffix().isEmpty() ? QString() : "." + info.suffix();
-    QString name = candidate.name;
-    int index = 1;
-    while (usedNames.contains(name.toCaseFolded()))
-      name = QString("%1_%2%3").arg(base).arg(index++).arg(suffix);
-    usedNames.insert(name.toCaseFolded());
-    candidate.name = name;
-    const QString destination = AppPaths::passwordDirectory() + "/" + name;
-    if (QFileInfo::exists(destination)) ++overwriteCount;
-  }
-
-  if (valid.isEmpty()) {
+  const PasswordImport::Result prepared =
+      PasswordImport::prepare(files, AppPaths::passwordDirectory());
+  if (prepared.candidates.isEmpty()) {
     QString details;
-    for (const ImportFailure& failure : failures)
+    for (const PasswordImport::Failure& failure : prepared.failures)
       details += failure.source + "：" + failure.reason + "\n";
-    logMessage("警告：没有可导入的密码文件。\n" + details);
+    const QString message = "没有可导入的密码文件。\n" + details.trimmed();
+    logMessage("警告：" + message);
+    QMessageBox::warning(this, "导入失败", message);
     return;
   }
 
-  QString failureDetails;
-  for (const ImportFailure& failure : failures)
-    failureDetails += failure.source + "：" + failure.reason + "\n";
-  logMessage(QString("密码文件校验完成：有效 %1 个，失败 %2 个，覆盖 %3 个。")
-      .arg(valid.size()).arg(failures.size()).arg(overwriteCount));
-  if (!failureDetails.isEmpty()) logMessage(failureDetails);
-
   int imported = 0;
   QStringList writeFailures;
-  for (const ImportCandidate& candidate : valid) {
+  for (const PasswordImport::Candidate& candidate : prepared.candidates) {
     const QString destination = AppPaths::passwordDirectory() + "/" + candidate.name;
     QSaveFile output(destination);
     if (!output.open(QIODevice::WriteOnly) ||
@@ -296,10 +181,21 @@ void PasswordManager::importFiles() {
     }
   }
   refresh();
-  QString result = QString("导入完成：成功 %1 个，失败 %2 个，覆盖 %3 个。")
-      .arg(imported).arg(writeFailures.size()).arg(overwriteCount);
-  if (!writeFailures.isEmpty()) result += "\n\n" + writeFailures.join("\n");
-  logMessage(result);
+
+  const int failed = prepared.failures.size() + static_cast<int>(writeFailures.size());
+  QString message = QString("导入完成：成功 %1 个，失败 %2 个，覆盖 %3 个。")
+      .arg(imported).arg(failed).arg(prepared.overwriteCount);
+  QStringList details;
+  for (const PasswordImport::Failure& failure : prepared.failures)
+    details.append(failure.source + "：" + failure.reason);
+  details.append(writeFailures);
+  if (!details.isEmpty()) message += "\n\n" + details.join("\n");
+  logMessage(message);
+  if (failed == 0) {
+    QMessageBox::information(this, "导入成功", message);
+  } else {
+    QMessageBox::warning(this, imported > 0 ? "部分导入成功" : "导入失败", message);
+  }
 }
 
 void PasswordManager::deleteSelected() {

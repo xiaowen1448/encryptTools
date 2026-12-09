@@ -25,7 +25,7 @@ for tool in cmake make; do
     echo "[encryptTools] ERROR: $tool not found."
     echo "[encryptTools] Ubuntu/Debian 请先安装构建依赖："
     echo "  sudo apt update"
-    echo "  sudo apt install build-essential cmake qt6-base-dev libssl-dev libarchive-dev"
+    echo "  sudo apt install build-essential cmake qt6-base-dev qt6-svg-dev libssl-dev libarchive-dev"
     echo "[encryptTools] 然后重新执行：./build-qt.sh"
     exit 1
   fi
@@ -241,7 +241,7 @@ Section: utils
 Priority: optional
 Architecture: ${DEB_ARCH}
 Maintainer: xiaowen1448
-Depends: libc6, libgcc-s1, libstdc++6, libqt6widgets6, libqt6gui6, libqt6core6, libqt6concurrent6, libqt6dbus6, libqt6network6, libqt6opengl6, libqt6openglwidgets6, libqt6printsupport6, libqt6sql6, libqt6test6, libqt6waylandclient6, libqt6wlshellintegration6, libqt6xml6, libssl3, libarchive13, libfontconfig1, libfreetype6, libexpat1, zlib1g, libbz2-1.0, libpng16-16, libbrotli1, libx11-6, libxext6, libxrender1, libxrandr2, libxi6, libxcursor1, libxfixes3, libgl1, libxkbcommon0, libwayland-client0, libudev1, libice6, libsm6, desktop-file-utils, libgtk-3-bin
+Depends: libc6, libgcc-s1, libstdc++6, libqt6widgets6, libqt6gui6, libqt6core6, libqt6concurrent6, libqt6dbus6, libqt6network6, libqt6opengl6, libqt6openglwidgets6, libqt6printsupport6, libqt6sql6, libqt6test6, libqt6svg6, libqt6waylandclient6, libqt6wlshellintegration6, libqt6xml6, libssl3, libarchive13, libfontconfig1, libfreetype6, libexpat1, zlib1g, libbz2-1.0, libpng16-16, libbrotli1, libx11-6, libxext6, libxrender1, libxrandr2, libxi6, libxcursor1, libxfixes3, libgl1, libxkbcommon0, libwayland-client0, libudev1, libice6, libsm6, desktop-file-utils, libgtk-3-bin
 Description: Cross-platform file and image encryption workspace
  Secure file and image encryption tools with a graphical workspace.
 EOF

@@ -40,7 +40,7 @@ int main(int argc, char** argv) {
       return 0;
     }
 #ifndef Q_OS_WIN
-    instanceLock.remove();
+    instanceLock.detach();
 #endif
     if (!instanceLock.create(1)) return 1;
   }

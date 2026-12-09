@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
 #include <QStandardPaths>
 #include <QStringList>
 
@@ -24,7 +25,17 @@ QString dataDirectory() {
   return QDir::cleanPath(base + "/encryptTools");
 }
 
-QString passwordDirectory() { return QDir(programDirectory()).filePath("pwd"); }
+QString passwordDirectoryFor(const QString& programDirectory, const QString& dataDirectory) {
+  const QString local = QDir(programDirectory).filePath("pwd");
+  if (QDir().mkpath(local) && QFileInfo(local).isWritable()) return local;
+  const QString user = QDir(dataDirectory).filePath("password");
+  QDir().mkpath(user);
+  return user;
+}
+
+QString passwordDirectory() {
+  return passwordDirectoryFor(programDirectory(), dataDirectory());
+}
 QString iconDirectory() { return QDir(programDirectory()).filePath("ico"); }
 QString logDirectory() { return QDir(programDirectory()).filePath("log"); }
 QString tempDirectory() { return QDir(dataDirectory()).filePath("temp"); }

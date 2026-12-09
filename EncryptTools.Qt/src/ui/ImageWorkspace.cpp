@@ -684,11 +684,6 @@ bool copyFileFast(const QString& source, const QString& destination) {
   return output.commit();
 }
 
-QPixmap preview(const QImage& image) {
-  if (image.isNull()) return {};
-  QImage scaled = image.scaled(480, 360, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-  return QPixmap::fromImage(scaled);
-}
 }
 
 ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {

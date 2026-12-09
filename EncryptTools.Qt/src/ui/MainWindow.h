@@ -10,6 +10,7 @@ class QCloseEvent;
 class QStackedWidget;
 class QListWidget;
 class QSplitter;
+class QToolButton;
 class FileWorkspace;
 class ImageWorkspace;
 class LogWorkspace;
