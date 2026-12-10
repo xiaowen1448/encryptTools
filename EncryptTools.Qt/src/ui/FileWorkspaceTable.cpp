@@ -4,6 +4,10 @@
 
 void FileWorkspace::rebuildDisplayRows() {
   displayRows_.clear();
+  QStringList normalizedFiles;
+  normalizedFiles.reserve(rowPaths_.size());
+  for (const QString& path : rowPaths_)
+    normalizedFiles.append(QDir::cleanPath(path));
   QSet<int> assignedFiles;
   auto appendFileRow = [this, &assignedFiles](int fileIndex) {
     if (fileIndex < 0 || fileIndex >= rowPaths_.size() || assignedFiles.contains(fileIndex)) return;
@@ -15,11 +19,14 @@ void FileWorkspace::rebuildDisplayRows() {
     for (int index = 0; index < rowPaths_.size(); ++index) appendFileRow(index);
     return;
   }
-  for (const QString& root : paths_) {
+  for (int rootIndex = 0; rootIndex < paths_.size(); ++rootIndex) {
+    const QString& root = paths_.at(rootIndex);
     const QFileInfo info(root);
     if (!info.exists()) continue;
     if (info.isFile()) {
       for (int index = 0; index < rowPaths_.size(); ++index) {
+        updateLoadProgress(60 + static_cast<int>(index * 15 / rowPaths_.size()),
+            index + 1, rowPaths_.size(), "正在恢复文件列表");
         if (rowPaths_.at(index).compare(info.absoluteFilePath(), Qt::CaseInsensitive) == 0) {
           appendFileRow(index);
           break;
@@ -34,14 +41,23 @@ void FileWorkspace::rebuildDisplayRows() {
     for (int index = 0; index < rowPaths_.size(); ++index) {
       if (assignedFiles.contains(index)) continue;
       if (isTemporaryEncryptionFile(rowPaths_.at(index))) continue;
-      const QString filePath = QDir::cleanPath(rowPaths_.at(index));
+      const QString& filePath = normalizedFiles.at(index);
       if (filePath.startsWith(rootPath + "/", Qt::CaseInsensitive))
         folderRow.fileIndices.append(index);
+      updateLoadProgress(60 + static_cast<int>(index * 15 / rowPaths_.size()),
+          index + 1, rowPaths_.size(), "正在恢复文件夹结构");
     }
     for (int fileIndex : folderRow.fileIndices) assignedFiles.insert(fileIndex);
     displayRows_.append(folderRow);
+    updateLoadProgress(60 + static_cast<int>(rootIndex * 15 / qMax(1, paths_.size())),
+        rootIndex + 1, paths_.size(), "正在恢复文件夹结构");
   }
-  for (int index = 0; index < rowPaths_.size(); ++index) appendFileRow(index);
+  for (int index = 0; index < rowPaths_.size(); ++index) {
+    appendFileRow(index);
+    updateLoadProgress(60 + static_cast<int>(index * 15 / rowPaths_.size()),
+        index + 1, rowPaths_.size(), "正在补齐文件列表");
+  }
+  updateLoadProgress(75, rowPaths_.size(), rowPaths_.size(), "正在恢复文件夹结构");
 }
 
 int FileWorkspace::displayRowForFile(int fileIndex) const {
@@ -49,6 +65,20 @@ int FileWorkspace::displayRowForFile(int fileIndex) const {
     if (displayRows_.at(index).fileIndices.contains(fileIndex)) return index;
   }
   return -1;
+}
+
+void FileWorkspace::updateLoadProgress(int value, int processed, int total,
+                                       const QString& text) {
+  if (!loadProgressDialog_) return;
+  const qint64 now = QDateTime::currentMSecsSinceEpoch();
+  if (processed < total && processed % 256 != 0 &&
+      lastLoadProgressUpdateMs_ >= 0 && now - lastLoadProgressUpdateMs_ < 50)
+    return;
+  lastLoadProgressUpdateMs_ = now;
+  loadProgressDialog_->setValue(value);
+  loadProgressDialog_->setLabelText(QString("%1（%2/%3）")
+      .arg(text).arg(processed).arg(total));
+  QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 }
 
 int FileWorkspace::displayProgress(int displayIndex) const {
@@ -80,7 +110,11 @@ qint64 FileWorkspace::displaySize(int displayIndex) const {
   if (!row.isDirectory) return QFileInfo(row.path).size();
   qint64 total = 0;
   for (int fileIndex : row.fileIndices)
-    total += QFileInfo(rowPaths_.at(fileIndex)).size();
+    total += fileIndex < taskFiles_.size() &&
+            fileIndex < taskFileSizes_.size() &&
+            rowPaths_.at(fileIndex) == taskFiles_.at(fileIndex)
+        ? taskFileSizes_.at(fileIndex)
+        : QFileInfo(rowPaths_.at(fileIndex)).size();
   return total;
 }
 
@@ -153,11 +187,8 @@ void FileWorkspace::rebuildTable() {
   const int count = qMax(0, qMin(visiblePageSize, displayRows_.size() - start));
   table_->setRowCount(count);
   for (int row = 0; row < count; ++row) {
-    if (loadProgressDialog_ && row % 100 == 0) {
-      loadProgressDialog_->setValue(75 + static_cast<int>(row * 20 / qMax(1, count)));
-      loadProgressDialog_->setLabelText(QString("正在刷新文件表格… %1/%2").arg(row).arg(count));
-      QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-    }
+    updateLoadProgress(80 + static_cast<int>(row * 15 / qMax(1, count)),
+        row + 1, count, "正在刷新文件表格");
     const DisplayRow& displayRow = displayRows_.at(start + row);
     const QString path = displayRow.path;
     const QFileInfo info(path);
@@ -226,6 +257,7 @@ void FileWorkspace::rebuildTable() {
     progressItem->setData(Qt::UserRole, state.first);
     table_->setItem(row, 5, progressItem);
   }
+  updateLoadProgress(95, count, count, "正在刷新文件表格");
   QTimer::singleShot(0, this, [this] { fitColumnsToViewport(); });
 }
 
@@ -268,6 +300,44 @@ void FileWorkspace::refreshPasswordFileValidation() {
     appendLog(QString("密码文件匹配：已匹配 %1，缺失 %2")
         .arg(matchedPasswordFiles).arg(missingPasswordFiles));
   }
+}
+
+void FileWorkspace::autoSelectMatchedPasswords() {
+  if (encryptedFiles_.isEmpty()) return;
+
+  QSet<QString> matchedPaths;
+  for (const QString& path : encryptedFiles_) {
+    const QList<QByteArray> hashes = EncryptTools::CryptoService::passwordFileHashes(path);
+    if (hashes.isEmpty()) {
+      appendLog("检测到旧版或无密码指纹的加密文件，请手动选择密码文件。");
+      return;
+    }
+    for (const QByteArray& hash : hashes) {
+      const auto matched = passwordIndex_.constFind(hash);
+      if (matched != passwordIndex_.cend()) matchedPaths.insert(matched.value());
+    }
+  }
+  if (matchedPaths.isEmpty()) return;
+
+  QStringList addedPaths;
+  for (const QString& path : matchedPaths) {
+    if (!selectedPasswordPaths_.contains(path, Qt::CaseInsensitive)) {
+      selectedPasswordPaths_.append(path);
+      addedPaths.append(path);
+    }
+  }
+  if (addedPaths.isEmpty()) return;
+
+  std::sort(selectedPasswordPaths_.begin(), selectedPasswordPaths_.end(),
+      [](const QString& first, const QString& second) {
+    return first.compare(second, Qt::CaseInsensitive) < 0;
+  });
+  updatePasswordSelectionText();
+  saveSettings();
+
+  QStringList names;
+  for (const QString& path : addedPaths) names.append(QFileInfo(path).fileName());
+  appendLog(QString("已自动选择匹配的密码文件：%1").arg(names.join("、")));
 }
 
 void FileWorkspace::updatePager() {

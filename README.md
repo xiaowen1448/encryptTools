@@ -94,7 +94,7 @@ encryptTools 是一个纯 C++ 桌面应用程序，主要提供：
 ### 3.2 文件解密操作
 
 1. 添加需要解密的文件或文件夹。
-2. 选择与加密时对应的密码文件。
+2. 拖入新版加密文件后，程序会按文件头中的密码文件指纹自动选中匹配的密码文件；旧版或文件头没有密码指纹的文件仍需手动选择。
 3. 点击“开始解密”。
 
 解密只会处理带有合法加密文件头的文件，普通文件会自动跳过。多重加密文件会逐层解密。
@@ -259,8 +259,8 @@ cd encryptTools_linux-x64
 | --- | --- |
 | 密码文件 | 优先程序目录下的 `pwd`；程序目录不可写时使用用户数据目录下的 `password` |
 | 导入图标 | 程序目录下的 `ico` |
-| 运行日志 | 程序目录下的 `log/encryptTools-yyyyMMdd.log` |
-| 内部日志 | 程序目录下的 `log/internal-yyyyMMdd.log` |
+| 运行日志 | 优先程序目录下的 `log/encryptTools-yyyyMMdd.log`；程序目录不可写时使用用户数据目录下的 `log/encryptTools-yyyyMMdd.log` |
+| 内部日志 | 优先程序目录下的 `log/internal-yyyyMMdd.log`；程序目录不可写时使用用户数据目录下的 `log/internal-yyyyMMdd.log` |
 | 任务进度 | 用户数据目录下的 `task-progress.json` |
 
 用户数据目录：

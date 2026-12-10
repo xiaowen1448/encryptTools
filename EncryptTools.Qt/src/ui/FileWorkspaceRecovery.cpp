@@ -70,6 +70,7 @@ bool FileWorkspace::saveTaskProgress(const QString& filePath) const {
 }
 
 bool FileWorkspace::loadTaskProgress(const QString& filePath) {
+  lastLoadProgressUpdateMs_ = -1;
   QProgressDialog progressDialog("正在加载上次任务…", QString(), 0, 100, this);
   progressDialog.setWindowModality(Qt::WindowModal);
   progressDialog.setMinimumDuration(0);
@@ -94,9 +95,12 @@ bool FileWorkspace::loadTaskProgress(const QString& filePath) {
   const QJsonArray filesArray = root.value("files").toArray();
   if (filesArray.isEmpty()) return false;
   QStringList files;
-  for (const QJsonValue& value : filesArray) {
+  for (int index = 0; index < filesArray.size(); ++index) {
+    const QJsonValue& value = filesArray.at(index);
     const QString path = value.toString();
     if (!path.isEmpty()) files.append(path);
+    updateLoadProgress(5 + static_cast<int>((index + 1) * 10 / filesArray.size()),
+        index + 1, filesArray.size(), "正在读取文件列表");
   }
   if (files.isEmpty()) return false;
 
@@ -105,7 +109,11 @@ bool FileWorkspace::loadTaskProgress(const QString& filePath) {
     fileSizes.append(value.toVariant().toLongLong());
   if (fileSizes.size() != files.size()) {
     fileSizes.clear();
-    for (const QString& path : files) fileSizes.append(QFileInfo(path).size());
+    for (int index = 0; index < files.size(); ++index) {
+      fileSizes.append(QFileInfo(files.at(index)).size());
+      updateLoadProgress(15 + static_cast<int>((index + 1) * 20 / files.size()),
+          index + 1, files.size(), "正在读取文件大小");
+    }
   }
 
   QHash<int, QPair<int, QString>> states;
@@ -121,6 +129,8 @@ bool FileWorkspace::loadTaskProgress(const QString& filePath) {
     states.insert(index, qMakePair(terminal ? 100
         : qBound(0, stateObject.value("progress").toInt(), 100), status));
     validations.insert(index, stateObject.value("validation").toString());
+    updateLoadProgress(35 + static_cast<int>((index + 1) * 15 / files.size()),
+        index + 1, files.size(), "正在恢复文件状态");
   }
 
   QHash<int, QString> activeOutputs;
@@ -133,14 +143,29 @@ bool FileWorkspace::loadTaskProgress(const QString& filePath) {
   }
 
   QStringList paths;
-  for (const QJsonValue& value : root.value("paths").toArray())
+  const QJsonArray pathsArray = root.value("paths").toArray();
+  for (int index = 0; index < pathsArray.size(); ++index) {
+    const QJsonValue& value = pathsArray.at(index);
     paths.append(value.toString());
+    updateLoadProgress(35 + static_cast<int>((index + 1) * 5 / qMax(1, pathsArray.size())),
+        index + 1, pathsArray.size(), "正在恢复来源路径");
+  }
   QSet<QString> encryptedFiles;
-  for (const QJsonValue& value : root.value("encryptedFiles").toArray())
+  const QJsonArray encryptedArray = root.value("encryptedFiles").toArray();
+  for (int index = 0; index < encryptedArray.size(); ++index) {
+    const QJsonValue& value = encryptedArray.at(index);
     encryptedFiles.insert(value.toString());
+    updateLoadProgress(40 + static_cast<int>((index + 1) * 5 / encryptedArray.size()),
+        index + 1, encryptedArray.size(), "正在恢复加密状态");
+  }
   QSet<QString> decryptedFiles;
-  for (const QJsonValue& value : root.value("decryptedFiles").toArray())
+  const QJsonArray decryptedArray = root.value("decryptedFiles").toArray();
+  for (int index = 0; index < decryptedArray.size(); ++index) {
+    const QJsonValue& value = decryptedArray.at(index);
     decryptedFiles.insert(value.toString());
+    updateLoadProgress(45 + static_cast<int>((index + 1) * 5 / decryptedArray.size()),
+        index + 1, decryptedArray.size(), "正在恢复解密状态");
+  }
   QSet<QString> legacyHeaderFiles;
   for (const QJsonValue& value : root.value("legacyHeaderFiles").toArray())
     legacyHeaderFiles.insert(value.toString());
@@ -292,6 +317,7 @@ bool FileWorkspace::loadTaskProgress(const QString& filePath) {
     appendLog(QString("已加载文件列表：共 %1 个文件。").arg(files.size()));
   }
   saveSettings();
+  updateLoadProgress(98, files.size(), files.size(), "正在完成任务进度加载");
   updateProgress(100, "任务进度加载完成。");
   Logger::writeInternal(QString("Task progress loaded: %1").arg(filePath));
   return true;

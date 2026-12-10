@@ -1,5 +1,6 @@
 #include "ImageWorkspace.h"
 #include "CollapseButtonIcon.h"
+#include "WorkspaceComboBoxStyle.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -477,6 +478,8 @@ private:
 
 namespace {
 constexpr int IconThumbnailRole = Qt::UserRole + 1;
+constexpr int IconPreviewWidth = 75;
+constexpr int IconPreviewPopupWidth = 300;
 
 class PopupResizeFilter : public QObject {
 public:
@@ -576,11 +579,9 @@ protected:
 
     const QModelIndex index = model()->index(currentIndex(), 0);
     const QPixmap thumbnail = index.data(IconThumbnailRole).value<QPixmap>();
-    const QRect content = contentsRect().adjusted(4, 4, -4, -4);
+    const QRect content = rect();
     if (!thumbnail.isNull()) {
-      const int side = qMax(16, qMin(content.width(), content.height()));
-      const QRect target(content.center().x() - side / 2, content.center().y() - side / 2, side, side);
-      painter.drawPixmap(target, thumbnail);
+      painter.drawPixmap(content, thumbnail);
     } else {
       painter.setPen(palette().color(QPalette::Text));
       painter.drawText(content, Qt::AlignCenter, "请选择");
@@ -618,7 +619,7 @@ protected:
     }
 
     const QRect bounds = window()->frameGeometry();
-    const int width = qBound(280, bounds.width() / 2, 480);
+    const int width = qMin(IconPreviewPopupWidth, qMax(1, bounds.width() - 8));
     const int defaultHeight = qMax(160, bounds.height() / 2);
     const QPoint below = mapToGlobal(QPoint(0, height()));
     const QPoint above = mapToGlobal(QPoint(0, 0));
@@ -723,6 +724,7 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   passwordLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
   fileRow->addWidget(passwordLabel);
   passwordCombo_ = new QComboBox(options);
+  WorkspaceComboBoxStyle::apply(passwordCombo_);
   passwordCombo_->setFixedWidth(150);
   fileRow->addWidget(passwordCombo_, 1);
   fileRow->addStretch();
@@ -745,6 +747,7 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   modeLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
   effectRow->addWidget(modeLabel);
   modeCombo_ = new QComboBox(options);
+  WorkspaceComboBoxStyle::apply(modeCombo_);
   modeCombo_->setFixedWidth(150);
   modeCombo_->addItem("图标覆盖", static_cast<int>(ImageEffects::Mode::IconOverlay));
   modeCombo_->addItem("不可逆马赛克", static_cast<int>(ImageEffects::Mode::Mosaic));
@@ -759,6 +762,7 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   blockLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
   effectRow->addWidget(blockLabel);
   blockCombo_ = new QComboBox(options);
+  WorkspaceComboBoxStyle::apply(blockCombo_);
   blockCombo_->setFixedWidth(150);
   for (int size = 8; size <= 256; size += 4)
     blockCombo_->addItem(QString("%1×%1").arg(size));
@@ -795,7 +799,8 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
     opacityValueLabel_->setText(QString("%1%").arg(value));
   });
   iconPreviewCombo_ = new IconPreviewComboBox(options);
-  iconPreviewCombo_->setFixedSize(importIconsButton_->sizeHint());
+  iconPreviewCombo_->setObjectName("iconPreviewComboBox");
+  iconPreviewCombo_->setFixedSize(IconPreviewWidth, importIconsButton_->sizeHint().height());
   iconPreviewCombo_->setToolTip("图标预览");
   iconPreviewCombo_->setPlaceholderText("请选择");
   iconPreviewCombo_->setEnabled(false);
@@ -819,11 +824,15 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   iconView->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   iconView->setMinimumWidth(0);
   iconView->setMinimumHeight(0);
+  iconView->setFrameShape(QFrame::NoFrame);
   iconView->setStyleSheet(
-    "QListView { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px; outline: 0; }"
-    "QListView::item { border-radius: 6px; }"
-    "QListView::item:selected { background: #dbeafe; }");
+      "QListView { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px; outline: 0; }"
+      "QListView::item { border-radius: 6px; }"
+      "QListView::item:selected { background: #dbeafe; }");
   iconPreviewCombo_->setView(iconView);
+  WorkspaceComboBoxStyle::apply(iconPreviewCombo_);
+  iconPreviewCombo_->setStyleSheet(
+      "QComboBox#iconPreviewComboBox { border: none; padding: 0px; background: #f8fafc; }");
   iconPreviewCombo_->setItemDelegate(new IconPreviewDelegate(iconPreviewCombo_));
   connect(iconPreviewCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
           this, [this](int) { iconPreviewCombo_->update(); });

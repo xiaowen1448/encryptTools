@@ -20,7 +20,7 @@ WizardStyle=modern
 ShowLanguageDialog=no
 LanguageDetectionMethod=locale
 DisableProgramGroupPage=yes
-OutputDir=..\..\publish\windows
+OutputDir=..\..\build-qt-win\.windows-stage
 OutputBaseFilename=encryptTools-setup
 SetupIconFile=..\..\EncryptTools.Qt\resources\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
@@ -44,7 +44,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "startmenuicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
 
 [Files]
-Source: "..\..\publish\windows\.installer-stage\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\..\build-qt-win\.windows-stage\.installer-stage\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: startmenuicon

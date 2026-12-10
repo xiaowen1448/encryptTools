@@ -85,6 +85,12 @@ endif()
 include(CTest)
 option(BUILD_TESTING "Build tests" ON)
 if(BUILD_TESTING)
+  add_executable(workspace_combo_box_style_test tests/workspace_combo_box_style_test.cpp)
+  target_include_directories(workspace_combo_box_style_test PRIVATE src)
+  target_link_libraries(workspace_combo_box_style_test PRIVATE Qt6::Widgets)
+  encrypttools_enable_warnings(workspace_combo_box_style_test)
+  add_test(NAME workspace_combo_box_style_test COMMAND workspace_combo_box_style_test)
+  set_tests_properties(workspace_combo_box_style_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   add_executable(app_paths_test tests/app_paths_test.cpp src/core/AppPaths.cpp src/core/PasswordFile.cpp src/core/CryptoUtils.cpp)
   target_include_directories(app_paths_test PRIVATE src)
   target_link_libraries(app_paths_test PRIVATE Qt6::Core OpenSSL::Crypto)
@@ -95,6 +101,29 @@ if(BUILD_TESTING)
   target_link_libraries(logger_test PRIVATE Qt6::Core)
   encrypttools_enable_warnings(logger_test)
   add_test(NAME logger_test COMMAND logger_test)
+  add_executable(file_workspace_decrypt_test
+    tests/file_workspace_decrypt_test.cpp
+    src/ui/FileWorkspace.cpp
+    src/ui/FileWorkspaceTask.cpp
+    src/ui/FileWorkspaceRecovery.cpp
+    src/ui/FileWorkspaceTable.cpp
+    src/ui/FileWorkspaceDetails.cpp
+    src/ui/FileWorkspaceUtils.cpp
+    src/core/AppPaths.cpp
+    src/core/CryptoService.cpp
+    src/core/CryptoUtils.cpp
+    src/core/PasswordFile.cpp
+    src/core/PasswordService.cpp
+    src/core/Logger.cpp
+    src/core/TaskProgress.cpp
+    resources/resources.qrc
+  )
+  target_include_directories(file_workspace_decrypt_test PRIVATE src)
+  target_link_libraries(file_workspace_decrypt_test PRIVATE
+    Qt6::Widgets Qt6::Gui Qt6::Core Qt6::Concurrent Qt6::Network Qt6::Svg OpenSSL::Crypto)
+  encrypttools_enable_warnings(file_workspace_decrypt_test)
+  add_test(NAME file_workspace_decrypt_test COMMAND file_workspace_decrypt_test)
+  set_tests_properties(file_workspace_decrypt_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   add_executable(core_test tests/core_test.cpp src/core/CryptoService.cpp src/core/CryptoUtils.cpp src/core/PasswordFile.cpp)
   target_include_directories(core_test PRIVATE src ${LIBARCHIVE_INCLUDE_DIR})
   target_link_libraries(core_test PRIVATE Qt6::Core OpenSSL::Crypto)

@@ -30,7 +30,9 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QListWidgetItem>
+#include <QListView>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMimeDatabase>
 #include <QMouseEvent>
 #include <QPainter>
@@ -39,6 +41,7 @@
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSaveFile>
+#include <QStandardItemModel>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QStyledItemDelegate>

@@ -130,7 +130,8 @@ EOF
     )
   fi
   if [[ -n "$plugins_dir" && -d "$plugins_dir" ]]; then
-    for subdir in platforms imageformats iconengines platformthemes wayland-shell-integration xcb-gl-integration; do
+    for subdir in platforms imageformats iconengines platforminputcontexts platformthemes \
+      wayland-shell-integration xcb-gl-integration networkinformation tls styles generic; do
       [[ -d "$plugins_dir/$subdir" ]] && cp -a "$plugins_dir/$subdir" "$root/plugins/"
     done
     while IFS= read -r plugin; do libraries+=("$plugin"); done < <(
@@ -147,8 +148,31 @@ EOF
     esac
     cp -Lf "$library" "$root/lib/$name"
   done
+  if command -v ldd >/dev/null 2>&1; then
+    local runtime_file
+    while IFS= read -r -d '' runtime_file; do
+      if LD_LIBRARY_PATH="$root/lib" ldd "$runtime_file" 2>/dev/null | grep -q "not found"; then
+        echo "[encryptTools] ERROR: unresolved runtime dependency: $runtime_file"
+        LD_LIBRARY_PATH="$root/lib" ldd "$runtime_file" 2>/dev/null | grep "not found" >&2
+        exit 1
+      fi
+    done < <({ printf '%s\0' "$root/encryptTools"; \
+      find "$root/lib" "$root/plugins" -type f \( -name '*.so' -o -name '*.so.*' \) -print0; })
+  fi
   chmod 755 "$root/encryptTools"
   find "$root/lib" "$root/plugins" -type f -exec chmod 755 {} +
+}
+
+write_deb_launcher() {
+  local destination="$1"
+  cat > "$destination" <<'EOF'
+#!/bin/sh
+HERE="/usr/lib/encryptTools"
+export LD_LIBRARY_PATH="$HERE/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export QT_PLUGIN_PATH="$HERE/plugins"
+exec "$HERE/encryptTools" "$@"
+EOF
+  chmod 755 "$destination"
 }
 
 find_qt_plugins_dir() {
@@ -211,7 +235,8 @@ encryptTools Qt6 便携版
 运行：
   ./encryptTools
 
-日志和密码文件保存在用户数据目录的 encryptTools 下。
+便携版目录可写时，日志和密码文件优先保存在程序目录。
+安装版或程序目录不可写时，日志和密码文件保存在用户数据目录的 encryptTools 下。
 EOF
 chmod 644 "$PORTABLE_DIR/README.txt" "$PORTABLE_DIR/encryptTools.png" "$PORTABLE_DIR/qt.conf"
 make_zip
@@ -227,10 +252,10 @@ if [[ "$PACKAGE_DEB" == "1" ]]; then
     *) echo "[encryptTools] ERROR: unsupported DEB RID: $RID"; exit 1 ;;
   esac
   PKG_ROOT="${WORK_DIR}/.deb_${RID}"
-  mkdir -p "$PKG_ROOT/usr/lib/encryptTools" "$PKG_ROOT/usr/bin" "$PKG_ROOT/usr/share/applications" "$PKG_ROOT/DEBIAN"
-  cp -f "$BINARY" "$PKG_ROOT/usr/lib/encryptTools/encryptTools"
-  chmod 755 "$PKG_ROOT/usr/lib/encryptTools/encryptTools"
-  ln -sf /usr/lib/encryptTools/encryptTools "$PKG_ROOT/usr/bin/encryptTools"
+  DEB_RUNTIME="${PKG_ROOT}/usr/lib/encryptTools"
+  mkdir -p "$PKG_ROOT/usr/bin" "$PKG_ROOT/usr/share/applications" "$PKG_ROOT/DEBIAN"
+  bundle_portable_runtime "$BINARY" "$DEB_RUNTIME" "$QT_PLUGINS_DIR"
+  write_deb_launcher "$PKG_ROOT/usr/bin/encryptTools"
   write_desktop_entry "$PKG_ROOT/usr/share/applications/encryptTools.desktop" "/usr/bin/encryptTools" "/usr/share/icons/hicolor/256x256/apps/encryptTools.png"
   validate_desktop_entry "$PKG_ROOT/usr/share/applications/encryptTools.desktop"
   install_app_icons "$PKG_ROOT/usr/share/icons"
@@ -241,7 +266,7 @@ Section: utils
 Priority: optional
 Architecture: ${DEB_ARCH}
 Maintainer: xiaowen1448
-Depends: libc6, libgcc-s1, libstdc++6, libqt6widgets6, libqt6gui6, libqt6core6, libqt6concurrent6, libqt6dbus6, libqt6network6, libqt6opengl6, libqt6openglwidgets6, libqt6printsupport6, libqt6sql6, libqt6test6, libqt6svg6, libqt6waylandclient6, libqt6wlshellintegration6, libqt6xml6, libssl3, libarchive13, libfontconfig1, libfreetype6, libexpat1, zlib1g, libbz2-1.0, libpng16-16, libbrotli1, libx11-6, libxext6, libxrender1, libxrandr2, libxi6, libxcursor1, libxfixes3, libgl1, libxkbcommon0, libwayland-client0, libudev1, libice6, libsm6, desktop-file-utils, libgtk-3-bin
+Depends: libc6, libgcc-s1, libstdc++6
 Description: Cross-platform file and image encryption workspace
  Secure file and image encryption tools with a graphical workspace.
 EOF
@@ -272,7 +297,10 @@ EOF
   chmod 755 "$PKG_ROOT" "$PKG_ROOT/DEBIAN" "$PKG_ROOT/usr" "$PKG_ROOT/usr/bin" "$PKG_ROOT/usr/lib" "$PKG_ROOT/usr/lib/encryptTools" "$PKG_ROOT/usr/share" "$PKG_ROOT/usr/share/applications"
   find "$PKG_ROOT" -type d -exec chmod 755 {} +
   find "$PKG_ROOT" -type f -exec chmod 644 {} +
-  chmod 755 "$PKG_ROOT/usr/lib/encryptTools/encryptTools" "$PKG_ROOT/DEBIAN/postinst" "$PKG_ROOT/DEBIAN/postrm"
+  chmod 755 "$PKG_ROOT/usr/bin/encryptTools" "$PKG_ROOT/usr/lib/encryptTools/encryptTools" \
+    "$PKG_ROOT/DEBIAN/postinst" "$PKG_ROOT/DEBIAN/postrm"
+  find "$PKG_ROOT/usr/lib/encryptTools/lib" "$PKG_ROOT/usr/lib/encryptTools/plugins" \
+    -type f -name '*.so*' -exec chmod 755 {} +
   dpkg-deb --root-owner-group --build "$PKG_ROOT" "$DEB_FILE"
 fi
 

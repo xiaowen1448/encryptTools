@@ -1,11 +1,44 @@
 #include "FileWorkspaceCommon.h"
+#include "WorkspaceComboBoxStyle.h"
 
 namespace {
+
+class PasswordFileListView : public QListView {
+public:
+  explicit PasswordFileListView(QWidget* parent = nullptr) : QListView(parent) {}
+
+protected:
+  void mouseReleaseEvent(QMouseEvent* event) override {
+    if (event->button() == Qt::LeftButton) {
+      const QModelIndex index = indexAt(event->position().toPoint());
+      if (index.isValid() && (model()->flags(index) & Qt::ItemIsUserCheckable)) {
+        const Qt::CheckState state = model()->data(index, Qt::CheckStateRole).value<Qt::CheckState>();
+        model()->setData(index, state == Qt::Checked ? Qt::Unchecked : Qt::Checked,
+                         Qt::CheckStateRole);
+        event->accept();
+        return;
+      }
+    }
+    QListView::mouseReleaseEvent(event);
+  }
+};
 
 class PasswordFileComboBox : public QComboBox {
 public:
   explicit PasswordFileComboBox(QWidget* parent = nullptr) : QComboBox(parent) {
+    auto* view = new PasswordFileListView(this);
+    view->setSelectionMode(QAbstractItemView::NoSelection);
+    view->setFrameShape(QFrame::NoFrame);
+    view->setUniformItemSizes(true);
+    view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setView(view);
+    setModel(new QStandardItemModel(this));
+    setMaxVisibleItems(10);
+    WorkspaceComboBoxStyle::apply(this);
     addItem("选择密码文件（可多选）");
+    if (auto* itemModel = qobject_cast<QStandardItemModel*>(model())) {
+      if (auto* summary = itemModel->item(0)) summary->setFlags(Qt::NoItemFlags);
+    }
   }
 
   void setPopupHandler(std::function<void()> handler) {
@@ -15,6 +48,7 @@ public:
 protected:
   void showPopup() override {
     if (popupHandler_) popupHandler_();
+    QComboBox::showPopup();
   }
 
 private:
@@ -123,90 +157,58 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   passwordLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
   primaryRow->addWidget(passwordLabel);
   auto* passwordCombo = new PasswordFileComboBox(optionsBox);
+  WorkspaceComboBoxStyle::apply(passwordCombo);
   passwordCombo_ = passwordCombo;
   passwordCombo->setFixedWidth(150);
   passwordCombo->setToolTip("选择密码文件（可多选）");
   primaryRow->addWidget(passwordCombo, 1);
-  passwordCombo->setPopupHandler([this] {
+  passwordCombo->setPopupHandler([this, passwordCombo] {
     refreshPasswords();
     const QStringList files = PasswordService::listFiles();
-    QDialog dialog(this);
-    dialog.setWindowFlags(Qt::Popup);
-    dialog.setStyleSheet(
-        "QDialog { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; }"
-        "QListWidget { background: #ffffff; border: none; outline: 0; }"
-        "QListWidget::item { border-radius: 7px; padding: 7px 9px; min-height: 18px; }"
-        "QListWidget::item:hover { background: #f1f5f9; }"
-        "QListWidget::item:selected { background: #eaf2ff; color: #1d4ed8; }");
-    auto* layout = new QVBoxLayout(&dialog);
-    layout->setContentsMargins(6, 6, 6, 6);
-    auto* list = new QListWidget(&dialog);
-    list->setSelectionMode(QAbstractItemView::NoSelection);
-    list->setFrameShape(QFrame::NoFrame);
-    list->setContentsMargins(0, 0, 0, 0);
-    list->setSpacing(0);
-    list->setUniformItemSizes(true);
-    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    list->setStyleSheet(
-        "QListWidget::item { border-radius: 7px; padding: 7px 9px; min-height: 18px; }"
-        "QListWidget::item:hover { background: #f1f5f9; }");
-    layout->addWidget(list);
+    auto* model = qobject_cast<QStandardItemModel*>(passwordCombo->model());
+    if (!model) return;
+    QSignalBlocker blocker(model);
+    model->clear();
+    auto* summary = new QStandardItem("选择密码文件（可多选）");
+    summary->setFlags(Qt::NoItemFlags);
+    model->appendRow(summary);
     if (files.isEmpty()) {
-      auto* empty = new QListWidgetItem("未找到密码文件，请先导入", list);
+      auto* empty = new QStandardItem("未找到密码文件，请先导入");
       empty->setFlags(Qt::NoItemFlags);
-    }
-    int widestName = 0;
-    for (const QString& path : files) {
-      const QString name = QFileInfo(path).fileName();
-      widestName = qMax(widestName, fontMetrics().horizontalAdvance(name));
-      auto* item = new QListWidgetItem(name, list);
-      item->setData(Qt::UserRole, path);
-      item->setToolTip(path);
-      item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-      item->setCheckState(selectedPasswordPaths_.contains(path) ? Qt::Checked : Qt::Unchecked);
-    }
-    connect(list, &QListWidget::itemChanged, this, [this, list](QListWidgetItem* item) {
-      const QString path = item->data(Qt::UserRole).toString();
-      if (item->checkState() == Qt::Checked) {
-        if (!selectedPasswordPaths_.contains(path)) selectedPasswordPaths_.append(path);
-      } else {
-        selectedPasswordPaths_.removeAll(path);
+      model->appendRow(empty);
+    } else {
+      for (const QString& path : files) {
+        auto* item = new QStandardItem(QFileInfo(path).fileName());
+        item->setData(path, Qt::UserRole);
+        item->setToolTip(path);
+        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+        item->setCheckState(selectedPasswordPaths_.contains(path) ? Qt::Checked : Qt::Unchecked);
+        model->appendRow(item);
       }
-      updatePasswordSelectionText();
-    });
-    connect(list, &QListWidget::itemClicked, this, [list](QListWidgetItem* item) {
-      if (!(item->flags() & Qt::ItemIsUserCheckable)) return;
-      QStyleOptionViewItem option;
-      option.initFrom(list);
-      option.rect = list->visualItemRect(item);
-      option.features |= QStyleOptionViewItem::HasCheckIndicator;
-      const QRect checkRect = list->style()->subElementRect(
-          QStyle::SE_ItemViewItemCheckIndicator, &option, list);
-      if (checkRect.contains(list->viewport()->mapFromGlobal(QCursor::pos()))) return;
-      item->setCheckState(item->checkState() == Qt::Checked ? Qt::Unchecked : Qt::Checked);
-    });
-    const int maxWidth = qRound(passwordCombo_->width() * 1.2);
-    const int width = selectedPasswordPaths_.isEmpty()
-        ? passwordCombo_->width()
-        : qBound(160, widestName + 70, maxWidth);
-    const int rowHeight = list->sizeHintForRow(0) > 0
-        ? list->sizeHintForRow(0)
-        : fontMetrics().height() + 6;
-    const int contentHeight = qMax(1, list->count()) * rowHeight;
-    const int listHeight = qMin(contentHeight, 360);
-    list->setVerticalScrollBarPolicy(contentHeight > 360
-        ? Qt::ScrollBarAlwaysOn : Qt::ScrollBarAlwaysOff);
-    list->setFixedHeight(listHeight);
-    dialog.setFixedSize(width, listHeight + 12);
-    dialog.move(passwordCombo_->mapToGlobal(
-        QPoint(0, passwordCombo_->height() + 2)));
-    dialog.exec();
+    }
+    passwordCombo->setCurrentIndex(0);
+    if (auto* view = qobject_cast<QListView*>(passwordCombo->view()))
+      view->setRowHidden(0, true);
+    updatePasswordSelectionText();
+  });
+  auto* passwordModel = qobject_cast<QStandardItemModel*>(passwordCombo->model());
+  connect(passwordModel, &QStandardItemModel::itemChanged, this,
+      [this](QStandardItem* item) {
+    const QString path = item->data(Qt::UserRole).toString();
+    if (path.isEmpty()) return;
+    if (item->checkState() == Qt::Checked) {
+      if (!selectedPasswordPaths_.contains(path)) selectedPasswordPaths_.append(path);
+    } else {
+      selectedPasswordPaths_.removeAll(path);
+    }
+    updatePasswordSelectionText();
   });
   auto* algorithmLabel = new QLabel("算法", optionsBox);
   algorithmLabel->setMinimumWidth(40);
   algorithmLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
   primaryRow->addWidget(algorithmLabel);
   algorithmCombo_ = new QComboBox(optionsBox);
+  WorkspaceComboBoxStyle::apply(algorithmCombo_);
   algorithmCombo_->setFixedWidth(150);
   algorithmCombo_->addItem("AES-256-GCM");
   algorithmCombo_->addItem("AES-256-CBC + HMAC");
@@ -216,6 +218,7 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   suffixLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
   primaryRow->addWidget(suffixLabel);
   suffixCombo_ = new QComboBox(optionsBox);
+  WorkspaceComboBoxStyle::apply(suffixCombo_);
   suffixCombo_->setToolTip("加密输出后缀，例如选择 .enc2 后：原文.txt → 原文.txt.enc2");
   suffixCombo_->setEditable(true);
   suffixCombo_->setFixedWidth(150);
@@ -457,6 +460,7 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   previousPageButton_ = new QPushButton("上一页", tablePage);
   nextPageButton_ = new QPushButton("下一页", tablePage);
   pageSizeCombo_ = new QComboBox(tablePage);
+  WorkspaceComboBoxStyle::apply(pageSizeCombo_);
   pageSizeCombo_->addItem("100 条/页", 100);
   pageSizeCombo_->addItem("500 条/页", 500);
   pageSizeCombo_->addItem("1000 条/页", 1000);
@@ -889,6 +893,7 @@ void FileWorkspace::onScanFinished(const QStringList& files, const QStringList& 
         decryptedFiles_.insert(path);
     }
     refreshPasswordFileValidation();
+    autoSelectMatchedPasswords();
     currentPage_ = 0;
     rebuildTable();
     showLoadedFileCounts_ = true;

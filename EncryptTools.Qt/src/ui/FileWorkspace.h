@@ -108,6 +108,7 @@ private:
   QString selectedPasswords(QList<QByteArray>& fingerprints, QStringList& names) const;
   void rebuildTable();
   void rebuildDisplayRows();
+  void updateLoadProgress(int value, int processed, int total, const QString& text);
   int displayRowForFile(int fileIndex) const;
   int displayProgress(int displayIndex) const;
   QString displayStatus(int displayIndex) const;
@@ -125,6 +126,7 @@ private:
   void updateFileCounts();
   void updateLoadedFileCounts();
   void refreshPasswordFileValidation();
+  void autoSelectMatchedPasswords();
   void refreshWorkspaceAfterTask();
   QString cellDisplayText(int row, int column) const;
   void copyCellText(int row, int column);
@@ -181,6 +183,7 @@ private:
   QPointer<QDialog> scanDialog_;
   QTimer* taskAutosaveTimer_ = nullptr;
   QProgressDialog* loadProgressDialog_ = nullptr;
+  qint64 lastLoadProgressUpdateMs_ = -1;
   QLabel* scanLabel_ = nullptr;
   QProgressBar* scanBar_ = nullptr;
   QShortcut* encryptShortcut_ = nullptr;

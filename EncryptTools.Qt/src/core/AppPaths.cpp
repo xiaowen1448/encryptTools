@@ -37,9 +37,23 @@ QString passwordDirectory() {
   return passwordDirectoryFor(programDirectory(), dataDirectory());
 }
 QString iconDirectory() { return QDir(programDirectory()).filePath("ico"); }
-QString logDirectory() { return QDir(programDirectory()).filePath("log"); }
+
+QString logDirectoryFor(const QString& programDirectory, const QString& dataDirectory) {
+  const QString preferred = QDir::cleanPath(QDir(programDirectory).filePath("log"));
+  const QFileInfo preferredInfo(preferred);
+  if (preferredInfo.isDir() && preferredInfo.isWritable()) return preferred;
+
+  const QFileInfo programInfo(programDirectory);
+  if (!preferredInfo.exists() && programInfo.isDir() && programInfo.isWritable() &&
+      QDir().mkpath(preferred) && QFileInfo(preferred).isWritable())
+    return preferred;
+
+  return QDir::cleanPath(QDir(dataDirectory).filePath("log"));
+}
+
+QString logDirectory() { return logDirectoryFor(programDirectory(), dataDirectory()); }
 QString tempDirectory() { return QDir(dataDirectory()).filePath("temp"); }
-QString taskProgressPath() { return QDir(programDirectory()).filePath("task-progress.json"); }
+QString taskProgressPath() { return QDir(dataDirectory()).filePath("task-progress.json"); }
 
 void ensureDirectories() {
   QDir().mkpath(dataDirectory());

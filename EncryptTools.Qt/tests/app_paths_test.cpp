@@ -42,7 +42,27 @@ int main(int argc, char** argv) {
 
   const QString expectedLogs = QDir(application.applicationDirPath()).filePath("log");
   if (AppPaths::logDirectory() != expectedLogs)
-    throw std::runtime_error("log directory must be inside the program installation directory");
+    throw std::runtime_error("writable installations must keep logs inside the program directory");
+
+  const QString portableProgram = QDir(temporary.path()).filePath("portable");
+  if (!QDir().mkpath(portableProgram))
+    throw std::runtime_error("portable program directory could not be created");
+  const QString portableLogs = AppPaths::logDirectoryFor(
+      portableProgram, QDir(temporary.path()).filePath("portable-data"));
+  if (portableLogs != QDir(portableProgram).filePath("log") || !QDir(portableLogs).exists())
+    throw std::runtime_error("writable program directories must receive a local log directory");
+
+  const QString blockedProgram = QDir(temporary.path()).filePath("blocked-program");
+  if (!QDir().mkpath(blockedProgram))
+    throw std::runtime_error("blocked program directory could not be created");
+  QFile blockedLog(QDir(blockedProgram).filePath("log"));
+  if (!blockedLog.open(QIODevice::WriteOnly) || blockedLog.write("blocked") != 7)
+    throw std::runtime_error("blocked log path could not be created");
+  blockedLog.close();
+  const QString fallbackData = QDir(temporary.path()).filePath("fallback-data");
+  const QString fallbackLogs = AppPaths::logDirectoryFor(blockedProgram, fallbackData);
+  if (fallbackLogs != QDir(fallbackData).filePath("log"))
+    throw std::runtime_error("unwritable program log paths must fall back to user data");
 
   std::cout << "application directories test passed\n";
   return 0;

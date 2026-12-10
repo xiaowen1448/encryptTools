@@ -369,17 +369,19 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
   }
 
   bool hasProcessableFile = false;
-  bool needsPassword = encrypt || selectedPasswordPaths_.isEmpty();
+  bool needsPassword = encrypt || !selectedPasswordPaths_.isEmpty();
   for (int index = startIndex; index < files.size(); ++index) {
     if (isTemporaryEncryptionFile(files.at(index)) && !allowTemporary) continue;
     const bool encrypted = encryptedFiles_.contains(files.at(index));
     if ((encrypt && (!encrypted || allowEncrypted)) || (!encrypt && encrypted)) {
       hasProcessableFile = true;
-      if (encrypt) {
+      if (encrypt || needsPassword) break;
+      const QList<QList<QByteArray>> layers =
+          EncryptTools::CryptoService::passwordFileLayers(files.at(index));
+      if (layers.isEmpty() || layers.constFirst().isEmpty()) {
         needsPassword = true;
         break;
       }
-      break;
     }
   }
   if (!hasProcessableFile) {
@@ -395,7 +397,9 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
     try {
       password = selectedPasswords(fingerprints, passwordNames);
     } catch (const std::exception& error) {
-      appendLog(QString("警告：%1").arg(error.what()));
+      const QString message = QString("警告：%1").arg(error.what());
+      appendLog(message);
+      QMessageBox::warning(this, "无法开始任务", message);
       return;
     }
   }
@@ -436,6 +440,8 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
   setBusy(true);
   appendLog(resume ? QString("继续任务：从第 %1/%2 个文件开始").arg(startIndex + 1).arg(files.size())
                    : encrypt ? "开始加密…" : "开始解密…");
+  if (!encrypt && !needsPassword)
+    appendLog("未手动选择密码文件，将根据加密文件头自动匹配密码文件。");
   if (encrypt) {
     appendLog(allowEncrypted
         ? "已选择覆盖二次加密：未加密文件正常加密，已加密文件将再增加一层加密。"
