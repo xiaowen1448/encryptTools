@@ -1,5 +1,7 @@
 #include "FileWorkspaceCommon.h"
 
+#include <cstdio>
+
 namespace FileWorkspaceUtils {
 
 double systemCpuLoad() {
@@ -87,27 +89,49 @@ QStringList discover(const QStringList& roots, bool recursive,
     QFileInfo info(root);
     if (!info.exists()) continue;
     if (info.isFile()) {
+      if (isTemporaryEncryptionFile(root)) continue;
       result.append(info.absoluteFilePath());
       continue;
     }
     QDirIterator it(root, QDir::Files | QDir::NoSymLinks,
                     recursive ? QDirIterator::Subdirectories : QDirIterator::NoIteratorFlags);
     while (it.hasNext()) {
+      const QString path = it.next();
+      if (isTemporaryEncryptionFile(path)) continue;
       if (cancel && cancel()) return {};
-      result.append(it.next());
+      result.append(path);
     }
   }
   result.removeDuplicates();
   return result;
 }
 
-bool replaceFileAtomically(const QString& temporaryPath, const QString& destinationPath) {
+bool replaceFileAtomically(const QString& temporaryPath, const QString& destinationPath,
+                           const std::function<bool()>& cancel) {
+  if (cancel && cancel()) return false;
+#ifdef Q_OS_WIN
+  const QString nativeTemporary = QDir::toNativeSeparators(temporaryPath);
+  const QString nativeDestination = QDir::toNativeSeparators(destinationPath);
+  if (ReplaceFileW(reinterpret_cast<const wchar_t*>(nativeDestination.utf16()),
+      reinterpret_cast<const wchar_t*>(nativeTemporary.utf16()), nullptr,
+      REPLACEFILE_IGNORE_MERGE_ERRORS, nullptr, nullptr))
+    return true;
+  if (MoveFileExW(reinterpret_cast<const wchar_t*>(nativeTemporary.utf16()),
+      reinterpret_cast<const wchar_t*>(nativeDestination.utf16()),
+      MOVEFILE_REPLACE_EXISTING))
+    return true;
+#else
+  if (std::rename(temporaryPath.toLocal8Bit().constData(),
+                 destinationPath.toLocal8Bit().constData()) == 0)
+    return true;
+#endif
   QFile source(temporaryPath);
   if (!source.open(QIODevice::ReadOnly)) return false;
   QSaveFile destination(destinationPath);
   if (!destination.open(QIODevice::WriteOnly)) return false;
   QByteArray buffer(64 * 1024, '\0');
   while (!source.atEnd()) {
+    if (cancel && cancel()) return false;
     const qint64 count = source.read(buffer.data(), buffer.size());
     if (count < 0) { destination.cancelWriting(); return false; }
     if (count > 0 && destination.write(buffer.constData(), count) != count) {
@@ -171,7 +195,8 @@ QString decryptedDestinationPath(const QString& source, const QString& suffix) {
 bool isTemporaryEncryptionFile(const QString& path) {
   const QString fileName = QFileInfo(path).fileName();
   return fileName.contains(".decrypting.tmp", Qt::CaseInsensitive) ||
-         fileName.contains(".encrypting.tmp", Qt::CaseInsensitive);
+         fileName.contains(".encrypting.tmp", Qt::CaseInsensitive) ||
+         fileName.contains(".header-updating.tmp", Qt::CaseInsensitive);
 }
 
 QString outputPath(const QString& source, bool encrypt, bool inPlace, const QString& suffix,

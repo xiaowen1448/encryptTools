@@ -7,6 +7,7 @@ void FileWorkspace::rebuildDisplayRows() {
   QSet<int> assignedFiles;
   auto appendFileRow = [this, &assignedFiles](int fileIndex) {
     if (fileIndex < 0 || fileIndex >= rowPaths_.size() || assignedFiles.contains(fileIndex)) return;
+    if (isTemporaryEncryptionFile(rowPaths_.at(fileIndex))) return;
     assignedFiles.insert(fileIndex);
     displayRows_.append({rowPaths_.at(fileIndex), false, {fileIndex}});
   };
@@ -32,6 +33,7 @@ void FileWorkspace::rebuildDisplayRows() {
     folderRow.isDirectory = true;
     for (int index = 0; index < rowPaths_.size(); ++index) {
       if (assignedFiles.contains(index)) continue;
+      if (isTemporaryEncryptionFile(rowPaths_.at(index))) continue;
       const QString filePath = QDir::cleanPath(rowPaths_.at(index));
       if (filePath.startsWith(rootPath + "/", Qt::CaseInsensitive))
         folderRow.fileIndices.append(index);
@@ -796,23 +798,18 @@ void FileWorkspace::updateOverallProgress(int completed, int total, int complete
                                           qint64 completedBytes,
                                           qint64 totalBytes, qint64 elapsedMilliseconds,
                                           qint64 remainingMilliseconds) {
+  Q_UNUSED(completedDataFiles);
   taskElapsedMs_ = elapsedMilliseconds;
   const bool useBytes = totalBytes > 0;
-  const int filePercent = total > 0 ? qBound(0, completed * 100 / total, 100) : 0;
   const int filePermille = total > 0 ? qBound(0, completed * 1000 / total, 1000) : 0;
-  const int combinedPercent = useBytes
-      ? EncryptTools::combinedProgressPercent(completedDataFiles, total,
-          completedBytes, totalBytes)
-      : filePercent;
-  if (taskKind_ == TaskKind::HeaderUpdate) {
-    totalProgress_->setRange(0, 1000);
-    totalProgress_->setValue(filePermille);
-    totalProgress_->setTextVisible(false);
-  } else {
-    totalProgress_->setRange(0, 100);
-    totalProgress_->setValue(combinedPercent);
-    totalProgress_->setTextVisible(true);
-  }
+  const int combinedPermille = useBytes
+      ? (totalBytes > 0 ? qBound(0, static_cast<int>(completedBytes * 1000 / totalBytes), 1000)
+                        : filePermille)
+      : filePermille;
+  totalProgress_->setRange(0, 1000);
+  totalProgress_->setValue(taskKind_ == TaskKind::HeaderUpdate
+      ? filePermille : combinedPermille);
+  totalProgress_->setTextVisible(false);
   QString estimate = "--:--";
   const bool allFilesCompleted = total > 0 && completed >= total;
   const bool allBytesCompleted = !useBytes || completedBytes >= totalBytes;
@@ -828,9 +825,10 @@ void FileWorkspace::updateOverallProgress(int completed, int total, int complete
     const QString filePercentText = total > 0
         ? QString::number(100.0 * displayCompleted / total, 'f', 1)
         : QString("0.0");
+    const QString totalPercentText = QString::number(combinedPermille / 10.0, 'f', 1);
     totalProgressLabel_->setText(QString("文件 %1/%2（%3%）· 总进度 %4% · 预计剩余 %5")
         .arg(displayCompleted).arg(total).arg(filePercentText)
-        .arg(combinedPercent).arg(estimate));
+        .arg(totalPercentText).arg(estimate));
   } else {
     const QString filePercentText = QString::number(filePermille / 10.0, 'f', 1);
     totalProgressLabel_->setText(QString("文件 %1/%2（%3%）· 剩余 %4")

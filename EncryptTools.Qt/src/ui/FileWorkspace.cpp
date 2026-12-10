@@ -230,19 +230,14 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
     if (current == ".enc2" || current == ".enc1") suffixCombo_->setCurrentText(index == 0 ? ".enc2" : ".enc1");
   });
 
-  auto* optionsRow = new QHBoxLayout;
-  optionsRow->setSpacing(8);
   overwriteCheck_ = new QCheckBox("覆盖原文件", optionsBox);
   overwriteCheck_->setToolTip("加密：生成原文件名加所选后缀的新文件，并删除原文件；解密：替换原文件。");
   overwriteCheck_->setChecked(true);
+  overwriteCheck_->hide();
   recursiveCheck_ = new QCheckBox("递归子目录", optionsBox);
   recursiveCheck_->setChecked(true);
+  recursiveCheck_->hide();
   randomNameCheck_ = new QCheckBox("随机文件名", optionsBox);
-  optionsRow->addWidget(overwriteCheck_);
-  optionsRow->addWidget(recursiveCheck_);
-  optionsRow->addWidget(randomNameCheck_);
-  optionsRow->addStretch();
-  optionsLayout->addLayout(optionsRow);
 
   auto* importButton = new QPushButton("导入文件", optionsBox);
   importButton->setToolTip("选择一个或多个文件导入工作区");
@@ -254,6 +249,9 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   updateHeaderButton_->setToolTip("更新密码文件匹配的旧版加密文件头信息");
   auto* importButtons = new QHBoxLayout;
   importButtons->setSpacing(6);
+  importButtons->addWidget(randomNameCheck_);
+  importButtons->addWidget(overwriteCheck_);
+  importButtons->addWidget(recursiveCheck_);
   importButtons->addWidget(importButton);
   importButtons->addWidget(pasteButton);
   importButtons->addWidget(clearButton);
@@ -509,19 +507,19 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   workspaceSplitter_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   workspaceSplitter_->setChildrenCollapsible(false);
   workspaceSplitter_->setHandleWidth(0);
-  workspaceSplitter_->setCollapsible(0, true);
-  workspaceSplitter_->setCollapsible(1, false);
   workspaceSplitter_->setStyleSheet(
       "QSplitter::handle { background: #ffffff; width: 0px; height: 0px; }"
       "QSplitter::handle:hover { background: #cbd5e1; }");
   workspaceSplitter_->addWidget(controlsPanel);
   workspaceSplitter_->addWidget(contentFrame);
+  workspaceSplitter_->setCollapsible(0, true);
+  workspaceSplitter_->setCollapsible(1, false);
   collapseButton_ = new QToolButton(this);
   collapseButton_->setObjectName("collapseControlsButton");
-  collapseButton_->setFixedSize(22, 18);
+  collapseButton_->setFixedSize(kWorkspaceCollapseButtonWidth, kWorkspaceCollapseButtonHeight);
   collapseButton_->setCursor(Qt::PointingHandCursor);
   collapseButton_->setIcon(collapseButtonIcon(true, false));
-  collapseButton_->setIconSize(QSize(16, 16));
+  collapseButton_->setIconSize(QSize(17, 17));
   collapseButton_->setToolTip("折叠或展开按钮区域");
   collapseButton_->setStyleSheet(
       "QToolButton { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; }"
@@ -583,6 +581,7 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
   connect(this, &FileWorkspace::overallProgressChanged, this, &FileWorkspace::updateOverallProgress);
   connect(this, &FileWorkspace::taskPositionChanged, this, [this](int processedFiles) {
     taskCompleted_ = processedFiles;
+    if (busy_ && saveTaskProgress(AppPaths::taskProgressPath())) taskDirty_ = false;
   });
   connect(this, &FileWorkspace::scanProgressChanged, this, &FileWorkspace::onScanProgress);
   connect(this, &FileWorkspace::scanFinished, this, &FileWorkspace::onScanFinished);
@@ -672,7 +671,7 @@ FileWorkspace::FileWorkspace(QWidget* parent) : QWidget(parent) {
     if (!cancelRequested_.load() && !hasFailure) refreshWorkspaceAfterTask();
   });
   taskAutosaveTimer_ = new QTimer(this);
-  taskAutosaveTimer_->setInterval(5000);
+  taskAutosaveTimer_->setInterval(2000);
   connect(taskAutosaveTimer_, &QTimer::timeout, this, [this] {
     if (busy_ && taskDirty_) {
       if (saveTaskProgress(AppPaths::taskProgressPath())) taskDirty_ = false;
@@ -737,8 +736,12 @@ void FileWorkspace::loadSettings() {
   if (suffix.isEmpty()) suffix = ".enc2";
   if (suffixCombo_->findText(suffix) < 0) suffixCombo_->addItem(suffix);
   suffixCombo_->setCurrentText(suffix);
-  overwriteCheck_->setChecked(settings.value("FileEncryption/Overwrite", true).toBool());
-  recursiveCheck_->setChecked(settings.value("FileEncryption/Recursive", true).toBool());
+  {
+    const QSignalBlocker overwriteBlocker(overwriteCheck_);
+    const QSignalBlocker recursiveBlocker(recursiveCheck_);
+    overwriteCheck_->setChecked(true);
+    recursiveCheck_->setChecked(true);
+  }
   randomNameCheck_->setChecked(settings.value("FileEncryption/RandomName", false).toBool());
   const int savedPageSize = settings.value("FileEncryption/PageSize", 100).toInt();
   const int pageIndex = pageSizeCombo_->findData(savedPageSize);
@@ -762,8 +765,8 @@ void FileWorkspace::saveSettings() {
   settings.setValue("FileEncryption/ControlsCollapsed", controlsCollapsed_);
   settings.setValue("FileEncryption/Algorithm", algorithmCombo_->currentIndex());
   settings.setValue("FileEncryption/Suffix", suffixCombo_->currentText().trimmed());
-  settings.setValue("FileEncryption/Overwrite", overwriteCheck_->isChecked());
-  settings.setValue("FileEncryption/Recursive", recursiveCheck_->isChecked());
+  settings.setValue("FileEncryption/Overwrite", true);
+  settings.setValue("FileEncryption/Recursive", true);
   settings.setValue("FileEncryption/RandomName", randomNameCheck_->isChecked());
   settings.setValue("FileEncryption/PageSize", pageSize_);
   settings.setValue("FileEncryption/PasswordFiles", selectedPasswordPaths_);

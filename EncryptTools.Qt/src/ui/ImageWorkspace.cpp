@@ -979,19 +979,19 @@ ImageWorkspace::ImageWorkspace(QWidget* parent) : QWidget(parent) {
   workspaceSplitter_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   workspaceSplitter_->setChildrenCollapsible(false);
   workspaceSplitter_->setHandleWidth(0);
-  workspaceSplitter_->setCollapsible(0, true);
-  workspaceSplitter_->setCollapsible(1, false);
   workspaceSplitter_->setStyleSheet(
       "QSplitter::handle { background: #ffffff; width: 0px; height: 0px; }"
       "QSplitter::handle:hover { background: #cbd5e1; }");
   workspaceSplitter_->addWidget(controlsPanel);
   workspaceSplitter_->addWidget(contentFrame);
+  workspaceSplitter_->setCollapsible(0, true);
+  workspaceSplitter_->setCollapsible(1, false);
   collapseButton_ = new QToolButton(this);
   collapseButton_->setObjectName("collapseControlsButton");
-  collapseButton_->setFixedSize(22, 18);
+  collapseButton_->setFixedSize(kWorkspaceCollapseButtonWidth, kWorkspaceCollapseButtonHeight);
   collapseButton_->setCursor(Qt::PointingHandCursor);
   collapseButton_->setIcon(collapseButtonIcon(true, false));
-  collapseButton_->setIconSize(QSize(16, 16));
+  collapseButton_->setIconSize(QSize(17, 17));
   collapseButton_->setToolTip("折叠或展开按钮区域");
   collapseButton_->setStyleSheet(
       "QToolButton { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; }"

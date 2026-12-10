@@ -10,7 +10,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 6.2 REQUIRED COMPONENTS Widgets Gui Core Concurrent Svg)
+find_package(Qt6 6.2 REQUIRED COMPONENTS Widgets Gui Core Concurrent Network Svg)
 find_package(OpenSSL 3 REQUIRED COMPONENTS Crypto)
 find_path(LIBARCHIVE_INCLUDE_DIR NAMES archive.h)
 find_library(LIBARCHIVE_LIBRARY NAMES archive)
@@ -48,6 +48,7 @@ target_link_libraries(encryptTools PRIVATE
   Qt6::Gui
   Qt6::Core
   Qt6::Concurrent
+  Qt6::Network
   Qt6::Svg
   OpenSSL::Crypto
   ${LIBARCHIVE_LIBRARY}

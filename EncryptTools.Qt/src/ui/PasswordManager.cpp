@@ -26,6 +26,7 @@
 #include "core/AppPaths.h"
 #include "core/PasswordService.h"
 #include "CreatePasswordDialog.h"
+#include "PasswordVisibility.h"
 #include "core/Logger.h"
 
 namespace {
@@ -114,42 +115,48 @@ PasswordManager::PasswordManager(QWidget* parent,
   list_ = new QListWidget(this);
   list_->setSelectionMode(QAbstractItemView::ExtendedSelection);
   layout->addWidget(list_, 3);
-  auto* refreshButton = new QPushButton("刷新列表", this);
-  auto* newButton = new QPushButton("新建密码文件", this);
-  auto* importButton = new QPushButton("导入密码文件", this);
-  auto* deleteButton = new QPushButton("删除选中", this);
-  auto* selectAllButton = new QPushButton("全选", this);
+  auto iconButton = [this](const QString& iconName, const QString& tooltip) {
+    auto* button = new QPushButton(this);
+    button->setIcon(QIcon(QString(":/icons/ico/actions/%1.ico").arg(iconName)));
+    button->setIconSize(QSize(22, 22));
+    button->setFixedSize(38, 38);
+    button->setToolTip(tooltip);
+    button->setAccessibleName(tooltip);
+    button->setFocusPolicy(Qt::NoFocus);
+    return button;
+  };
+  auto* newButton = iconButton("add", "新建密码文件");
+  auto* importButton = iconButton("import", "导入密码文件");
+  auto* deleteButton = iconButton("delete", "删除选中");
   auto* listButtons = new QHBoxLayout;
   listButtons->setSpacing(8);
-  listButtons->addWidget(refreshButton);
+  listButtons->setContentsMargins(0, 0, 0, 0);
   listButtons->addWidget(newButton);
   listButtons->addWidget(importButton);
   listButtons->addWidget(deleteButton);
-  listButtons->addWidget(selectAllButton);
+  listButtons->addStretch();
+  listButtons->setAlignment(Qt::AlignLeft);
   layout->addLayout(listButtons);
 
   auto* form = new QFormLayout;
   name_ = new QLineEdit(this);
   password_ = new QLineEdit(this);
+  addPasswordVisibilityToggle(password_);
+  addRandomAction(password_, "系统随机派生密码", [this] { generate(); });
   form->addRow("文件名", name_);
   form->addRow("文件内密码", password_);
   layout->addLayout(form);
 
-  auto* generateButton = new QPushButton("系统随机派生", this);
-  auto* copyButton = new QPushButton("复制密码", this);
-  saveButton_ = new QPushButton("保存修改", this);
+  saveButton_ = iconButton("save", "保存修改");
   exportSuccessLabel_ = new QLabel("✓", this);
   exportSuccessLabel_->setStyleSheet("color:#16a34a;font-size:16px;font-weight:700;");
   exportSuccessLabel_->setToolTip("导出成功");
   exportSuccessLabel_->hide();
-  const QString exportButtonText = QString(QChar(0x5bfc)) + QChar(0x51fa) +
-      QChar(0x5bc6) + QChar(0x7801) + QChar(0x6587) + QChar(0x4ef6);
-  auto* exportButton = new QPushButton(exportButtonText, this);
-  auto* closeButton = new QPushButton("关闭", this);
+  auto* exportButton = iconButton("export", "导出密码文件");
+  auto* closeButton = iconButton("close", "关闭");
   auto* buttons = new QHBoxLayout;
   buttons->setSpacing(8);
-  buttons->addWidget(generateButton);
-  buttons->addWidget(copyButton);
+  buttons->setContentsMargins(0, 0, 0, 0);
   buttons->addWidget(saveButton_);
   buttons->addWidget(exportSuccessLabel_);
   buttons->addWidget(exportButton);
@@ -158,13 +165,9 @@ PasswordManager::PasswordManager(QWidget* parent,
   layout->addLayout(buttons);
 
   connect(newButton, &QPushButton::clicked, this, &PasswordManager::createPassword);
-  connect(refreshButton, &QPushButton::clicked, this, &PasswordManager::refresh);
   connect(importButton, &QPushButton::clicked, this, &PasswordManager::importFiles);
   connect(deleteButton, &QPushButton::clicked, this, &PasswordManager::deleteSelected);
-  connect(selectAllButton, &QPushButton::clicked, list_, &QListWidget::selectAll);
   connect(list_, &QListWidget::itemSelectionChanged, this, [this] { exportSuccessLabel_->hide(); });
-  connect(generateButton, &QPushButton::clicked, this, &PasswordManager::generate);
-  connect(copyButton, &QPushButton::clicked, this, &PasswordManager::copyPassword);
   connect(saveButton_, &QPushButton::clicked, this, &PasswordManager::saveSelected);
   connect(exportButton, &QPushButton::clicked, this, &PasswordManager::exportSelected);
   connect(closeButton, &QPushButton::clicked, this, &QDialog::accept);

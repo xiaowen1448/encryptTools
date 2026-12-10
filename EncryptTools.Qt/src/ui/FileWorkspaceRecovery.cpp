@@ -113,8 +113,13 @@ bool FileWorkspace::loadTaskProgress(const QString& filePath) {
   const QJsonArray statesArray = root.value("states").toArray();
   for (int index = 0; index < files.size() && index < statesArray.size(); ++index) {
     const QJsonObject stateObject = statesArray.at(index).toObject();
-    states.insert(index, qMakePair(qBound(0, stateObject.value("progress").toInt(), 100),
-        stateObject.value("status").toString("待处理")));
+    const QString status = stateObject.value("status").toString("待处理");
+    const bool terminal = status == "已完成" || status == "已加密-跳过" ||
+        status == "跳过" || status == "临时文件-跳过" || status == "密码文件错误" ||
+        status == "密码文件缺失" || status == "解密失败" || status == "失败" ||
+        status == "已更新" || status == "已跳过" || status == "更新失败";
+    states.insert(index, qMakePair(terminal ? 100
+        : qBound(0, stateObject.value("progress").toInt(), 100), status));
     validations.insert(index, stateObject.value("validation").toString());
   }
 
@@ -156,8 +161,8 @@ bool FileWorkspace::loadTaskProgress(const QString& filePath) {
   if (suffix.isEmpty()) suffix = ".enc2";
   if (suffixCombo_->findText(suffix) < 0) suffixCombo_->addItem(suffix);
   suffixCombo_->setCurrentText(suffix);
-  overwriteCheck_->setChecked(root.value("overwrite").toBool(true));
-  recursiveCheck_->setChecked(root.value("recursive").toBool(true));
+  overwriteCheck_->setChecked(true);
+  recursiveCheck_->setChecked(true);
   randomNameCheck_->setChecked(root.value("randomName").toBool(false));
   pageSize_ = qBound(1, root.value("pageSize").toInt(500), 1000);
   const int pageIndex = pageSizeCombo_->findData(pageSize_);
@@ -192,7 +197,17 @@ bool FileWorkspace::loadTaskProgress(const QString& filePath) {
   fileStates_ = states;
   taskDirty_ = false;
   fileActiveOutputs_ = activeOutputs;
-  taskCompleted_ = qBound(0, root.value("completed").toInt(), files.size());
+  int recoveredCompleted = 0;
+  for (int index = 0; index < files.size(); ++index) {
+    const auto state = states.value(index);
+    const QString& status = state.second;
+    if (state.first >= 100 || status == "已完成" || status == "已加密-跳过" ||
+        status == "跳过" || status == "临时文件-跳过" || status == "密码文件错误" ||
+        status == "密码文件缺失" || status == "解密失败" || status == "失败" ||
+        status == "已更新" || status == "已跳过" || status == "更新失败")
+      ++recoveredCompleted;
+  }
+  taskCompleted_ = recoveredCompleted;
   taskElapsedMs_ = qMax<qint64>(0, root.value("elapsedMs").toVariant().toLongLong());
   currentPage_ = qBound(0, root.value("currentPage").toInt(),
       qMax(0, (files.size() - 1) / pageSize_));

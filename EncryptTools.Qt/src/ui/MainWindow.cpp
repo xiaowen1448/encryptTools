@@ -28,6 +28,8 @@
 #include <QKeySequenceEdit>
 #include <QLabel>
 #include <QListWidget>
+
+#include <cstdlib>
 #include <QListWidgetItem>
 #include <QMouseEvent>
 #include <QMessageBox>
@@ -99,13 +101,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     "QCheckBox::indicator { width: 20px; height: 20px; }"
     "QCheckBox::indicator:unchecked { image: url(:/icons/checkbox-unchecked.svg); }"
     "QCheckBox::indicator:checked { image: url(:/icons/checkbox-checked.svg); }"
-    "QScrollBar:vertical { background: transparent; width: 4px; margin: 0; }"
-    "QScrollBar::handle:vertical { background: #cbd5e1; min-height: 20px; border-radius: 2px; }"
+    "QScrollBar:vertical { background: #f1f5f9; width: 12px; margin: 2px; border-radius: 6px; }"
+    "QScrollBar:vertical:hover { width: 16px; background: #e2e8f0; }"
+    "QScrollBar::handle:vertical { background: #94a3b8; min-height: 36px; border-radius: 6px; }"
     "QScrollBar::handle:vertical:hover { background: #94a3b8; }"
     "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
     "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }"
-    "QScrollBar:horizontal { background: transparent; height: 4px; margin: 0; }"
-    "QScrollBar::handle:horizontal { background: #cbd5e1; min-width: 20px; border-radius: 2px; }"
+    "QScrollBar:horizontal { background: #f1f5f9; height: 12px; margin: 2px; border-radius: 6px; }"
+    "QScrollBar:horizontal:hover { height: 16px; background: #e2e8f0; }"
+    "QScrollBar::handle:horizontal { background: #94a3b8; min-width: 36px; border-radius: 6px; }"
     "QScrollBar::handle:horizontal:hover { background: #94a3b8; }"
     "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }"
     "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; }");
@@ -238,7 +242,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   sidebarFont.setPointSize(sidebarFont.pointSize() + 1);
   sidebar->setFont(sidebarFont);
   auto* sidebarLayout = new QVBoxLayout(sidebar);
-  sidebarLayout->setContentsMargins(10, 8, 0, 8);
+  sidebarLayout->setContentsMargins(0, 8, 0, 8);
   sidebarLayout->setSpacing(0);
 
   navigation_ = new QListWidget(sidebar);
@@ -248,8 +252,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   navigation_->setCursor(Qt::PointingHandCursor);
   navigation_->viewport()->setCursor(Qt::PointingHandCursor);
   navigation_->setStyleSheet(
-    "QListWidget { background: #ffffff; border: none; padding: 6px 0 6px 6px; outline: 0; }"
-    "QListWidget::item { min-height: 34px; padding: 8px 10px; border-radius: 8px; color: #374151; }"
+    "QListWidget { background: #ffffff; border: none; padding: 6px 0 6px 2px; outline: 0; }"
+    "QListWidget::item { min-height: 34px; padding: 8px 4px; border-radius: 8px; color: #374151; }"
     "QListWidget::item:hover { background: #f1f1f1; color: #111827; }"
     "QListWidget::item:selected { background: #e5e5e5; color: #111827; font-weight: 600; }");
   sidebarLayout->addWidget(navigation_, 1);
@@ -258,10 +262,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     item->setSizeHint(QSize(0, 38));
     navigation_->addItem(item);
   };
-  addNavigationItem("文件加密", ":/icons/file-lock.svg");
-  addNavigationItem("图片加密", ":/icons/photo.svg");
-  addNavigationItem("日志查看", ":/icons/file-text.svg");
-  addNavigationItem("管理密码文件", ":/icons/key.svg");
+  addNavigationItem("文件加密", ":/icons/ico/navigation/file-encryption.ico");
+  addNavigationItem("图片加密", ":/icons/ico/navigation/image-encryption.ico");
+  addNavigationItem("日志查看", ":/icons/ico/navigation/log-viewer.ico");
+  addNavigationItem("管理密码文件", ":/icons/ico/navigation/password-manager.ico");
 
   auto* sidebarFooter = new QFrame(sidebar);
   sidebarFooter->setStyleSheet(
@@ -273,24 +277,24 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   footerLayout->setSpacing(4);
   auto* helpButton = new QToolButton(sidebarFooter);
   helpButton->setText("使用帮助");
-  helpButton->setIcon(QIcon(":/icons/help-circle.svg"));
-  helpButton->setIconSize(QSize(18, 18));
+  helpButton->setIcon(QIcon(":/icons/ico/actions/help.ico"));
+  helpButton->setIconSize(QSize(22, 22));
   helpButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   helpButton->setCursor(Qt::PointingHandCursor);
   helpButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   helpButton->setMinimumHeight(36);
   auto* aboutButton = new QToolButton(sidebarFooter);
   aboutButton->setText("关于 encryptTools");
-  aboutButton->setIcon(QIcon(":/icons/info-circle.svg"));
-  aboutButton->setIconSize(QSize(18, 18));
+  aboutButton->setIcon(QIcon(":/icons/ico/actions/about.ico"));
+  aboutButton->setIconSize(QSize(22, 22));
   aboutButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   aboutButton->setCursor(Qt::PointingHandCursor);
   aboutButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   aboutButton->setMinimumHeight(36);
   auto* shortcutsButton = new QToolButton(sidebarFooter);
   shortcutsButton->setText("系统配置");
-  shortcutsButton->setIcon(QIcon(":/icons/key.svg"));
-  shortcutsButton->setIconSize(QSize(18, 18));
+  shortcutsButton->setIcon(QIcon(":/icons/ico/actions/settings.ico"));
+  shortcutsButton->setIconSize(QSize(22, 22));
   shortcutsButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   shortcutsButton->setCursor(Qt::PointingHandCursor);
   shortcutsButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -318,10 +322,18 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
   mainSplitter_->addWidget(sidebar);
   mainSplitter_->addWidget(pages_);
-  mainSplitter_->setStretchFactor(0, 0);
-  mainSplitter_->setStretchFactor(1, 1);
-  mainSplitter_->setSizes({180, 520});
-  mainSplitter_->restoreState(settings.value("MainWindow/MainSplitterV2").toByteArray());
+  const QByteArray savedSplitterState = settings.value("MainWindow/MainSplitterV2").toByteArray();
+  mainSplitter_->restoreState(savedSplitterState);
+  if (mainSplitter_->count() < 2) {
+    mainSplitter_->addWidget(sidebar);
+    mainSplitter_->addWidget(pages_);
+  }
+  if (!savedSplitterState.isEmpty()) {
+    mainSplitter_->setStretchFactor(0, 0);
+    mainSplitter_->setStretchFactor(1, 1);
+  } else {
+    mainSplitter_->setSizes({180, 520});
+  }
   mainSplitter_->setCollapsible(0, true);
   mainSplitter_->setCollapsible(1, false);
   expandedSidebarSizes_ = mainSplitter_->sizes();
@@ -329,10 +341,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     expandedSidebarSizes_ = {180, qMax(0, mainSplitter_->width() - 180)};
   navigationCollapseButton_ = new QToolButton(central);
   navigationCollapseButton_->setObjectName("collapseNavigationButton");
-  navigationCollapseButton_->setFixedSize(22, 18);
+  navigationCollapseButton_->setFixedSize(kNavigationCollapseButtonWidth, kNavigationCollapseButtonHeight);
   navigationCollapseButton_->setCursor(Qt::PointingHandCursor);
   navigationCollapseButton_->setIcon(collapseButtonIcon(true, true));
-  navigationCollapseButton_->setIconSize(QSize(16, 16));
+  navigationCollapseButton_->setIconSize(QSize(17, 17));
   navigationCollapseButton_->setToolTip("隐藏菜单");
   navigationCollapseButton_->setStyleSheet(
       "QToolButton { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; }"
@@ -446,9 +458,17 @@ void MainWindow::closeEvent(QCloseEvent* event) {
       fileWorkspace_->requestStop();
       QThreadPool::globalInstance()->clear();
       if (!QThreadPool::globalInstance()->waitForDone(5000)) {
-        fileWorkspace_->postLog("警告：任务正在停止，请稍后再试。");
-        event->ignore();
-        return;
+        QCoreApplication::processEvents();
+        if (choice == 1) {
+          fileWorkspace_->saveTaskProgress(AppPaths::taskProgressPath());
+          fileWorkspace_->postLog("任务未及时停止，已保存进度并强制关闭。");
+          Logger::writeInternal("Forced close after stop timeout; task progress saved");
+        } else {
+          QFile::remove(AppPaths::taskProgressPath());
+          fileWorkspace_->postLog("任务未及时停止，未保存进度并强制关闭。");
+          Logger::writeInternal("Forced close after stop timeout; task progress discarded");
+        }
+        std::_Exit(0);
       }
       QCoreApplication::processEvents();
     }
@@ -515,6 +535,16 @@ void MainWindow::promptRestoreTask() {
     choice = 2;
     dialog.accept();
   });
+  dialog.adjustSize();
+  const QRect parentGeometry = frameGeometry();
+  QRect targetGeometry = dialog.geometry();
+  targetGeometry.moveCenter(parentGeometry.center());
+  const QRect screenGeometry = screen() ? screen()->availableGeometry() : parentGeometry;
+  targetGeometry.moveLeft(qBound(screenGeometry.left(), targetGeometry.left(),
+                                 screenGeometry.right() - targetGeometry.width() + 1));
+  targetGeometry.moveTop(qBound(screenGeometry.top(), targetGeometry.top(),
+                                screenGeometry.bottom() - targetGeometry.height() + 1));
+  dialog.move(targetGeometry.topLeft());
   if (dialog.exec() != QDialog::Accepted || choice == 0) choice = 2;
   if (choice == 1) {
     fileWorkspace_->postLog("正在加载上次保存的任务进度。");
@@ -694,9 +724,46 @@ void MainWindow::showHelp() {
 }
 
 void MainWindow::showAbout() {
-  fileWorkspace_->postLog(
-      "encryptTools 4.5.3\n跨平台安全文件工作台\nQt 6 · OpenSSL · AES-256-GCM\n"
-      "支持 Windows、Ubuntu / Linux 与 macOS。");
+  QDialog dialog(this);
+  dialog.setWindowTitle("关于 encryptTools");
+  auto* layout = new QVBoxLayout(&dialog);
+  layout->setContentsMargins(24, 20, 24, 20);
+  layout->setSpacing(12);
+
+  auto* iconLabel = new QLabel(&dialog);
+  iconLabel->setAlignment(Qt::AlignHCenter);
+  iconLabel->setPixmap(QIcon(":/app2.png").pixmap(64, 64));
+  layout->addWidget(iconLabel);
+
+  auto* titleLabel = new QLabel(
+      QString("<h2>encryptTools %1</h2>").arg(QApplication::applicationVersion()), &dialog);
+  titleLabel->setAlignment(Qt::AlignHCenter);
+  layout->addWidget(titleLabel);
+
+  auto* descriptionLabel = new QLabel(
+      "跨平台安全文件工作台<br>Qt 6 · OpenSSL · AES-256-GCM<br>"
+      "支持 Windows、Ubuntu / Linux 与 macOS。", &dialog);
+  descriptionLabel->setAlignment(Qt::AlignHCenter);
+  layout->addWidget(descriptionLabel);
+
+  auto* authorLabel = new QLabel(
+      "<a href='https://github.com/xiaowen1448/encryptTools'>作者：xiaowen_1448</a>", &dialog);
+  authorLabel->setAlignment(Qt::AlignHCenter);
+  authorLabel->setOpenExternalLinks(true);
+  layout->addWidget(authorLabel);
+
+  auto* projectLabel = new QLabel(
+      "<a href='https://github.com/xiaowen1448/encryptTools'>"
+      "https://github.com/xiaowen1448/encryptTools</a>", &dialog);
+  projectLabel->setAlignment(Qt::AlignHCenter);
+  projectLabel->setTextInteractionFlags(Qt::TextBrowserInteraction);
+  projectLabel->setOpenExternalLinks(true);
+  layout->addWidget(projectLabel);
+
+  auto* closeButton = new QPushButton("关闭", &dialog);
+  connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
+  layout->addWidget(closeButton, 0, Qt::AlignHCenter);
+  dialog.exec();
 }
 
 void MainWindow::loadShortcuts() {

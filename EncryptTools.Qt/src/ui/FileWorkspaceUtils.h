@@ -21,7 +21,8 @@ QIcon mixedEncryptionIcon();
 bool hasEncryptionSuffix(const QString& path, const QString& suffix);
 QStringList discover(const QStringList& roots, bool recursive,
                      const std::function<bool()>& cancel = {});
-bool replaceFileAtomically(const QString& temporaryPath, const QString& destinationPath);
+bool replaceFileAtomically(const QString& temporaryPath, const QString& destinationPath,
+                           const std::function<bool()>& cancel = {});
 bool filesIdentical(const QString& firstPath, const QString& secondPath);
 bool removeFileAllowingReadOnly(const QString& path);
 QString decryptedDestinationPath(const QString& source, const QString& suffix);

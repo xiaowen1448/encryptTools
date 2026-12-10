@@ -9,6 +9,7 @@
 #include "core/AppPaths.h"
 #include "core/PasswordService.h"
 #include "core/Logger.h"
+#include "PasswordVisibility.h"
 
 CreatePasswordDialog::CreatePasswordDialog(QWidget* parent,
                                            std::function<void(const QString&)> logHandler)
@@ -29,6 +30,19 @@ CreatePasswordDialog::CreatePasswordDialog(QWidget* parent,
   password2_->setEchoMode(QLineEdit::Password);
   name_ = new QLineEdit(this);
   auto* form = new QFormLayout(this);
+  auto* visibility1 = addPasswordVisibilityToggle(password1_);
+  auto* visibility2 = addPasswordVisibilityToggle(password2_);
+  connect(visibility1, &QAction::toggled, visibility2, &QAction::setChecked);
+  connect(visibility2, &QAction::toggled, visibility1, &QAction::setChecked);
+  auto generatePasswords = [this] {
+    password1_->setText(PasswordService::generatePassword());
+    password2_->setText(password1_->text());
+  };
+  addRandomAction(password1_, "随机生成密码", generatePasswords);
+  addRandomAction(password2_, "随机生成密码", generatePasswords);
+  addRandomAction(name_, "随机生成文件名", [this] {
+    name_->setText(PasswordService::generateFileName());
+  });
   form->setContentsMargins(10, 10, 10, 10);
   form->setHorizontalSpacing(10);
   form->setVerticalSpacing(6);

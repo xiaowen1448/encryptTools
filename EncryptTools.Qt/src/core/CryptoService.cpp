@@ -426,7 +426,8 @@ const EVP_CIPHER* cbcCipher(int keyLength) {
   }
 }
 
-bool verifyCbcHmac(QFile& input, const HeaderInfo& header, const QByteArray& macKey) {
+bool verifyCbcHmac(QFile& input, const HeaderInfo& header, const QByteArray& macKey,
+                   std::function<bool()> cancel = {}) {
   input.seek(header.raw.size());
   const QByteArray iv = readExact(input, 16);
   const qint64 cipherLength = input.size() - input.pos() - 32;
@@ -439,6 +440,7 @@ bool verifyCbcHmac(QFile& input, const HeaderInfo& header, const QByteArray& mac
   input.seek(header.raw.size() + iv.size());
   qint64 remaining = cipherLength;
   while (remaining > 0) {
+    if (cancel && cancel()) fail("任务已取消。");
     const QByteArray ciphertext = input.read(qMin<qint64>(CryptoService::BufferSize, remaining));
     if (ciphertext.isEmpty()) fail("CBC 密文不完整。");
     hmac.update(ciphertext);
@@ -1000,6 +1002,10 @@ bool CryptoService::updateHeaderInfo(const QString& path,
     if (progress) progress(qBound(0, percent, 100));
   };
   reportProgress(0);
+  if (cancel && cancel()) {
+    if (error) *error = "任务已暂停。";
+    return false;
+  }
   auto setError = [&](const QString& message) {
     if (error) *error = message;
     return false;
@@ -1018,6 +1024,10 @@ bool CryptoService::updateHeaderInfo(const QString& path,
   {
     reportProgress(100);
     return true;
+  }
+  if (cancel && cancel()) {
+    if (error) *error = "任务已暂停。";
+    return false;
   }
 
   header.flags = 0;
@@ -1117,7 +1127,7 @@ bool CryptoService::updateHeaderInfo(const QString& path,
         if (header.version >= HeaderVersion) {
           if (!verifyHeaderMetadata(header, macKey))
             fail("CBC 文件头认证失败。");
-        } else if (!verifyCbcHmac(input, header, macKey)) {
+        } else if (!verifyCbcHmac(input, header, macKey, cancel)) {
           fail("CBC 文件完整性校验失败。");
         }
       }
@@ -1457,6 +1467,7 @@ void CryptoService::decryptFile(
     const QByteArray passwordBytes = password.toUtf8();
     const QByteArray key = CryptoUtils::deriveKey(passwordBytes, header.salt, header.iterations,
                                                   header.keySizeBits / 8);
+    if (cancel && cancel()) fail("任务已取消。");
     if (header.cryptoVersion >= 3) {
       if (header.algorithm == Algorithm::AesGcm) {
         if (!verifyHeaderMetadata(header, key)) fail("文件头完整性校验失败，密码错误或文件已被篡改。");

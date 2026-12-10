@@ -7,6 +7,9 @@
     <file>icons/key.svg</file>
     <file>icons/help-circle.svg</file>
     <file>icons/info-circle.svg</file>
+    <file>icons/eye-visible.svg</file>
+    <file>icons/arrow-left.svg</file>
+    <file>icons/eye-hidden.svg</file>
     <file>icons/chevron-down.svg</file>
     <file>icons/checkbox-checked.svg</file>
     <file>icons/checkbox-unchecked.svg</file>
@@ -19,6 +22,22 @@
     <file>icons/ico/file-types/folder.ico</file>
     <file>icons/ico/file-types/password-key.ico</file>
     <file>icons/ico/status/check-ok.ico</file>
+    <file>icons/ico/actions/refresh.ico</file>
+    <file>icons/ico/navigation/file-encryption.ico</file>
+    <file>icons/ico/navigation/image-encryption.ico</file>
+    <file>icons/ico/navigation/log-viewer.ico</file>
+    <file>icons/ico/navigation/password-manager.ico</file>
+    <file>icons/ico/actions/random.ico</file>
+    <file>icons/ico/actions/add.ico</file>
+    <file>icons/ico/actions/import.ico</file>
+    <file>icons/ico/actions/delete.ico</file>
+    <file>icons/ico/actions/select-all.ico</file>
+    <file>icons/ico/actions/save.ico</file>
+    <file>icons/ico/actions/export.ico</file>
+    <file>icons/ico/actions/close.ico</file>
+    <file>icons/ico/actions/help.ico</file>
+    <file>icons/ico/actions/about.ico</file>
+    <file>icons/ico/actions/settings.ico</file>
     <file>icons/locks/locked.svg</file>
     <file>icons/locks/mixed.svg</file>
     <file>icons/locks/unlocked.svg</file>

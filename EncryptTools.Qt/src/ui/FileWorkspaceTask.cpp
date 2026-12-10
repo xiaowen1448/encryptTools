@@ -229,6 +229,12 @@ void FileWorkspace::cancel() {
     return;
   }
   cancelRequested_.store(true);
+  if (taskKind_ == TaskKind::HeaderUpdate)
+    taskStateLabel_->setText("正在暂停…");
+  else
+    taskStateLabel_->setText("正在暂停，等待当前数据块完成…");
+  taskStateLabel_->show();
+  cancelButton_->setEnabled(false);
   appendLog("正在停止…");
 }
 
@@ -668,7 +674,7 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
           accountedBytes += newlyAccounted;
           completedBytes.fetch_add(newlyAccounted);
           const int value = fileSize > 0
-              ? static_cast<int>(qMin<qint64>(100, fileProcessed * 100 / fileSize)) : 0;
+              ? static_cast<int>(qMin<qint64>(99, fileProcessed * 100 / fileSize)) : 0;
           const qint64 now = elapsedTimer.elapsed();
           if (now - lastFileReportMs >= 100) {
             lastFileReportMs = now;
@@ -711,7 +717,9 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
             cryptoCompleted = true;
             if (inPlace) {
               if (encryptToSameName) {
-                if (!replaceFileAtomically(output, file))
+                if (cancelRequested_.load()) throw std::runtime_error("任务已取消。");
+                if (!replaceFileAtomically(output, file,
+                    [this] { return cancelRequested_.load(); }))
                   throw std::runtime_error("替换原文件失败。");
               } else if (!removeFileAllowingReadOnly(file)) {
                 throw std::runtime_error("加密文件已生成，但删除源文件失败。");
@@ -780,7 +788,9 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
                   emit logMessage(QString("原文件已存在且内容一致，复用: %1").arg(originalPath));
                 }
               } else {
-                if (!replaceFileAtomically(output, layerFinalOutput))
+                if (cancelRequested_.load()) throw std::runtime_error("任务已取消。");
+                if (!replaceFileAtomically(output, layerFinalOutput,
+                    [this] { return cancelRequested_.load(); }))
                   throw std::runtime_error("替换原文件失败。");
                 if (layerFinalOutput.compare(currentInput, Qt::CaseInsensitive) != 0 &&
                     !removeFileAllowingReadOnly(currentInput))
@@ -830,11 +840,13 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
           emit fileActiveOutputChanged(index, QString());
           if (!encrypt && (errorText.contains("密码") || errorText.contains("验证") ||
                            errorText.contains("完整性校验") || errorText.contains("解密失败"))) {
+            emit fileProgressChanged(index, 100);
             emit fileStatusChanged(index, "密码文件错误");
             emit logMessage(QString("密码文件错误，已跳过: %1 (%2)").arg(file, errorText));
             finishFile(index, fileSize, accountedBytes, true);
             return;
           }
+          emit fileProgressChanged(index, 100);
           emit fileStatusChanged(index, "失败");
           emit logMessage(QString("失败: %1 (%2)").arg(file, errorText));
           finishFile(index, fileSize, accountedBytes, false);
@@ -846,8 +858,14 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
       pool.setMaxThreadCount(qBound(1, settings.value("System/WorkerThreads", 1).toInt(),
                                     qMax(1, QThread::idealThreadCount())));
       QSemaphore completedTasks(0);
+      int startedTasks = 0;
       for (int index : taskIndices) {
+        if (cancelRequested_.load()) break;
         pool.start([&, index] {
+          if (cancelRequested_.load()) {
+            completedTasks.release();
+            return;
+          }
           try { processFile(index); }
           catch (const std::exception& error) {
             emit logMessage(QString("任务失败: %1").arg(QString::fromUtf8(error.what())));
@@ -856,8 +874,9 @@ void FileWorkspace::runTask(bool encrypt, bool resume, bool allowEncrypted) {
           }
           completedTasks.release();
         });
+        ++startedTasks;
       }
-      completedTasks.acquire(taskIndices.size());
+      completedTasks.acquire(startedTasks);
       if (!cancelRequested_.load()) {
         emit logMessage(QString("处理完成：%1，跳过：%2，总计：%3")
             .arg(completed.load()).arg(skipped.load()).arg(files.size()));
